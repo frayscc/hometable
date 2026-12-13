@@ -2,6 +2,8 @@
 
 用一本中文料理手记记录做法、照片和心得。挑几道菜公开给朋友看，家宴前分享邀请链接或二维码，收齐点单后决定每道菜的份数。主人支持密码与通行密钥（Passkey）登录，访客无需账号。
 
+**自建服务器** · [Docker 部署与 Cloudflare 迁移指南](docs/DOCKER.md) · 支持 amd64 和 arm64，使用 SQLite 和本地照片目录。
+
 | 入口 | 能做什么 |
 | --- | --- |
 | 首页及 `/menu` | 匿名浏览主人公开的菜名、分类、简介和封面。昵称与头像也对外可见。 |
@@ -13,7 +15,7 @@
 
 按钮从上游默认分支创建独立厨房。已有厨房请先读[升级与重建指南](docs/UPGRADE.md)，保留现有 D1、私有 R2 和正式域名。
 
-## 第一次部署
+## 第一次部署到 Cloudflare
 
 1. 准备 GitHub 和 Cloudflare 账户，选择 Workers Free，按[官方说明](https://developers.cloudflare.com/r2/get-started/)启用 R2。可能需要完成结算设置。用量超出免费额度可能产生费用，请查看账户用量。无需 VPS 或外部 CDN。
 2. 点击上方 **Deploy to Cloudflare** 按钮，授权创建自己的项目仓库并选择一个未使用的 Worker 名称。根目录为 `/`，生产分支为 `main`，构建命令为 `npm run build`，首次部署命令为 `npm run deploy`（确认使用根目录的 `wrangler.jsonc`）。已有同名资源时先检查归属，给新项目使用独立资源。

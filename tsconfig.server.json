@@ -1,0 +1,14 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "noEmit": true,
+    "target": "ES2024",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2024"],
+    "types": ["node", "@cloudflare/workers-types"],
+    "skipLibCheck": true,
+    "noUnusedLocals": true
+  },
+  "include": ["server/**/*.ts"]
+}

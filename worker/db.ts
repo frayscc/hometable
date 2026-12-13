@@ -5,6 +5,7 @@ import { z } from 'zod'
 import type { Feast, Order, Recipe, Store } from '../src/types'
 
 export type Bindings = {
+  equalBytes?: (a: Uint8Array, b: Uint8Array) => boolean
   DB: D1Database
   PHOTOS: R2Bucket
   ADMIN_PASSWORD?: string

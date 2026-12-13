@@ -29,10 +29,15 @@ export const options = (c: Ctx, maxAge: number) => ({
   path: '/',
   maxAge,
 })
-function timingSafeStringEqual(a: string, b: string) {
+function equalBytes(a: Uint8Array, b: Uint8Array, compare?: Bindings['equalBytes']) {
+  return (
+    a.byteLength === b.byteLength && (compare ? compare(a, b) : crypto.subtle.timingSafeEqual(a, b))
+  )
+}
+function timingSafeStringEqual(c: Ctx, a: string, b: string) {
   const left = encoder.encode(a)
   const right = encoder.encode(b)
-  return left.byteLength === right.byteLength && crypto.subtle.timingSafeEqual(left, right)
+  return equalBytes(left, right, c.env.equalBytes)
 }
 function toHex(bytes: Uint8Array) {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
@@ -61,14 +66,18 @@ export async function hashPassword(password: string) {
   const derived = await derivePasswordBits(password, salt)
   return `pbkdf2$${toHex(salt)}$${toHex(derived)}`
 }
-export async function verifyPassword(password: string, stored: string) {
+export async function verifyPassword(
+  password: string,
+  stored: string,
+  compare?: Bindings['equalBytes'],
+) {
   const parts = stored.split('$')
   if (parts.length !== 3 || parts[0] !== 'pbkdf2') return false
   const salt = fromHex(parts[1])
   const expected = fromHex(parts[2])
   if (!salt || salt.length !== 16 || !expected || expected.length !== 32) return false
   const derived = await derivePasswordBits(password, salt)
-  return crypto.subtle.timingSafeEqual(derived, expected)
+  return equalBytes(derived, expected, compare)
 }
 export async function admin(c: Ctx) {
   const cookie = getCookie(c, 'ht_owner')
@@ -136,8 +145,7 @@ async function authState(db: D1Database) {
   ])
   const passkeyCount = Number((pkResult.results[0] as { n: number } | undefined)?.n ?? 0)
   const auth = authResult.results[0] as
-    | { password_hash: string; password_enabled: number }
-    | undefined
+    { password_hash: string; password_enabled: number } | undefined
   const hasPasskey = passkeyCount > 0
   const hasPassword = Boolean(auth)
   const passwordEnabled = auth?.password_enabled === 1
@@ -157,18 +165,18 @@ async function matchesInitialPassword(c: Ctx, inputDigest: string) {
   const expectedBootstrap = await c.env.DB.prepare(
     'SELECT digest FROM bootstrap WHERE expires>unixepoch()',
   ).first<string>('digest')
-  if (expectedBootstrap && timingSafeStringEqual(inputDigest, expectedBootstrap)) return true
+  if (expectedBootstrap && timingSafeStringEqual(c, inputDigest, expectedBootstrap)) return true
   const envPass = c.env.ADMIN_PASSWORD
   if (typeof envPass === 'string' && envPass.length >= 8) {
     const envDigest = await digest(envPass)
-    if (timingSafeStringEqual(inputDigest, envDigest)) return true
+    if (timingSafeStringEqual(c, inputDigest, envDigest)) return true
   }
   return false
 }
 async function matchesEnvAdminPassword(c: Ctx, inputDigest: string) {
   const envPass = c.env.ADMIN_PASSWORD
   if (typeof envPass !== 'string' || envPass.length < 8) return false
-  return timingSafeStringEqual(inputDigest, await digest(envPass))
+  return timingSafeStringEqual(c, inputDigest, await digest(envPass))
 }
 
 export function authRoutes(app: Hono<Env, {}, '/api'>) {
@@ -223,7 +231,7 @@ export function authRoutes(app: Hono<Env, {}, '/api'>) {
     if (!state.passwordEnabled) {
       return c.json({ error: '已关闭密码登录，请使用通行密钥' }, 409)
     }
-    if (!password || !(await verifyPassword(password, state.passwordHash))) {
+    if (!password || !(await verifyPassword(password, state.passwordHash, c.env.equalBytes))) {
       return c.json({ error: '密码错误' }, 401)
     }
     return session(c)
@@ -263,7 +271,7 @@ export function authRoutes(app: Hono<Env, {}, '/api'>) {
           state.passwordHash &&
           typeof password === 'string' &&
           password.length > 0 &&
-          (await verifyPassword(password, state.passwordHash))
+          (await verifyPassword(password, state.passwordHash, c.env.equalBytes))
         if (!canConfirmByPassword) {
           return c.json(
             {
@@ -388,7 +396,7 @@ export function ownerAuthRoutes(app: Hono<Env, {}, '/api'>) {
       const passwordOk =
         typeof body.currentPassword === 'string' &&
         body.currentPassword.length > 0 &&
-        (await verifyPassword(body.currentPassword, state.passwordHash))
+        (await verifyPassword(body.currentPassword, state.passwordHash, c.env.equalBytes))
       if (!current.fresh && !passwordOk) {
         return c.json({ error: '当前密码错误，或请退出并在五分钟内重新登录后修改' }, 401)
       }

@@ -327,8 +327,8 @@ app.get('/media/:key', async (c) => {
     return c.body(null, 304)
   // Synthetic cache keys cannot match a real media route. Only cache immutable bytes.
   const internal = new Request(new URL('/api/_blob/' + key, c.req.url))
-  const cache = caches.default
-  const hit = await cache.match(internal).catch(() => undefined)
+  const cache = typeof caches === 'undefined' ? undefined : caches.default
+  const hit = await cache?.match(internal).catch(() => undefined)
   const read = Date.now()
   const photo = hit ? null : await c.env.PHOTOS.get(key)
   if (!hit && !photo) return c.notFound()
@@ -342,7 +342,7 @@ app.get('/media/:key', async (c) => {
     new Response(photo!.body, {
       headers: { 'Content-Type': mime, 'Cache-Control': 'public,max-age=86400' },
     })
-  if (!hit) c.executionCtx.waitUntil(cache.put(internal, body.clone()).catch(() => {}))
+  if (cache && !hit) c.executionCtx.waitUntil(cache.put(internal, body.clone()).catch(() => {}))
   c.header('Server-Timing', 'acl;dur=' + auth + ', ' + (hit ? 'hit' : 'r2;dur=' + r2))
   c.header('Content-Type', mime)
   console.log({ event: 'media', authMs: auth, hit: Boolean(hit), r2Ms: r2 })
