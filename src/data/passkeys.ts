@@ -1,11 +1,8 @@
-import {
-  browserSupportsWebAuthn,
-  startAuthentication,
-  startRegistration,
-} from '@simplewebauthn/browser'
 import { request } from './api'
 
 export async function passkey(purpose: 'first' | 'login' | 'add', password?: string) {
+  const { browserSupportsWebAuthn, startAuthentication, startRegistration } =
+    await import('@simplewebauthn/browser')
   if (!browserSupportsWebAuthn()) throw new Error('请在支持通行密钥的系统浏览器中打开此页')
   const response =
     purpose === 'login'

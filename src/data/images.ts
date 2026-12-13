@@ -1,24 +1,54 @@
-import type { Framing, Photo } from '../types'
+import type { Framing, Photo, Store, Versions } from '../types'
 
-// Only alpha-bearing uploads use WebP (or the browser's PNG fallback).
-// The URL carries this distinction into feast covers and older saved recipes.
-export function isPlate(src?: string) {
-  return (
-    src?.startsWith('data:image/webp') ||
-    src?.startsWith('data:image/png') ||
-    /^\/api\/media\/[a-f0-9]{64}\.(webp|png)(?:\?|$)/.test(src ?? '')
-  )
+import { alpha, transparent } from './transparency'
+function encode(canvas: HTMLCanvasElement, quality = 0.9) {
+  const webp = canvas.toDataURL('image/webp', quality)
+  if (webp.startsWith('data:image/webp') || alpha(canvas)) return webp
+  return canvas.toDataURL('image/jpeg', quality)
 }
 
-function encode(canvas: HTMLCanvasElement) {
-  const { width, height } = canvas
-  const pixels = canvas.getContext('2d')!.getImageData(0, 0, width, height).data
-  for (let i = 3; i < pixels.length; i += 4) {
-    if (pixels[i] < 255) return canvas.toDataURL('image/webp', 0.9)
+async function sizes(src: string): Promise<Versions> {
+  const img = new Image()
+  img.src = src
+  await img.decode()
+  const width = img.naturalWidth
+  function scaled(limit: number) {
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.min(limit, width)
+    canvas.height = Math.max(1, Math.round((img.naturalHeight * canvas.width) / width))
+    const ctx = canvas.getContext('2d')!
+    ctx.imageSmoothingQuality = 'high'
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+    const cap = limit === 320 ? 50000 : 150000
+    let quality = 0.8
+    let url = encode(canvas, quality)
+    while (url.length * 0.75 > cap && quality > 0.6) {
+      quality -= 0.08
+      url = encode(canvas, quality)
+    }
+    return url
   }
-  return canvas.toDataURL('image/jpeg', 0.84)
+  const thumb = scaled(320)
+  return { width, plate: transparent(img), thumb, standard: width <= 320 ? thumb : scaled(800) }
 }
-
+// Keep the original URL, uncropped source and framing. Commit only after all conversions succeed.
+export async function optimizePhotos(store: Store, legacy: boolean) {
+  const done = new Map<string, Versions>()
+  for (const item of [...store.recipes.flatMap((r) => r.photos), ...store.feasts]) {
+    const src = 'cover' in item ? item.cover : item.url
+    if (
+      item.versions ||
+      !(src.startsWith('data:image/') || (legacy && src.startsWith('/api/media/')))
+    )
+      continue
+    if (!done.has(src)) {
+      if (legacy && done.size >= 10) continue
+      done.set(src, await sizes(src))
+    }
+    item.versions = structuredClone(done.get(src)!)
+  }
+  return done.size
+}
 export async function localPhoto(file: File) {
   return (await prepareImage(file)).url
 }
@@ -77,7 +107,7 @@ export function renderCrop(photo: Photo, img: HTMLImageElement, framing: Framing
   const source = photo.source ?? photo.url
   const { left, top, w, h } = cropRect(img.naturalWidth, img.naturalHeight, framing)
   const canvas = document.createElement('canvas')
-  canvas.width = Math.max(4, Math.floor(Math.min(w, 1200) / 4) * 4)
+  canvas.width = Math.max(4, Math.floor(Math.min(w, 1600) / 4) * 4)
   canvas.height = (canvas.width * 3) / 4
   const ctx = canvas.getContext('2d')!
   ctx.imageSmoothingQuality = 'high'

@@ -1,9 +1,10 @@
 import { useToast } from './toast-context'
-import { isPlate } from '../data/images'
+import { FoodImage } from './FoodImage'
+export { FoodImage }
 import { useEffect, useRef, useState } from 'react'
 import { ToastContext } from './toast-context'
 import type { ReactNode } from 'react'
-import { X, Utensils, Heart, ArrowUpRight } from 'lucide-react'
+import { Utensils, X, Heart, ArrowUpRight } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import type { Recipe } from '../types'
 import { repository } from '../data/repository'
@@ -100,34 +101,6 @@ export function Modal({
     </div>
   )
 }
-export function FoodImage({
-  src,
-  alt,
-  position,
-  className = '',
-}: {
-  src?: string
-  alt: string
-  position?: string
-  className?: string
-}) {
-  const [failedSrc, setFailedSrc] = useState<string>()
-  return src && failedSrc !== src ? (
-    <img
-      src={src}
-      alt={alt}
-      className={isPlate(src) ? className + ' plate' : className}
-      style={{ objectPosition: position }}
-      onError={() => setFailedSrc(src)}
-      loading="lazy"
-    />
-  ) : (
-    <div className={`placeholder ${className}`}>
-      <Utensils size={30} strokeWidth={1} />
-      <span>等一张餐桌上的照片</span>
-    </div>
-  )
-}
 export function RecipeCard({
   recipe,
   selectable,
@@ -143,6 +116,7 @@ export function RecipeCard({
   const content = (
     <>
       <FoodImage
+        versions={recipe.photos[0]?.versions}
         src={recipe.photos[0]?.url}
         alt={recipe.name}
         position={recipe.photos[0]?.position}

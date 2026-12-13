@@ -30,7 +30,10 @@ export default function Home() {
       <section className="feature" aria-label="菜谱精选">
         <Link to={url} className="hero-photo">
           <FoodImage
+            priority
+            large
             key={dish?.id}
+            versions={dish?.photos[0]?.versions}
             src={dish?.photos[0]?.url}
             position={dish?.photos[0]?.position}
             alt={dish?.name || '记录第一道菜'}
@@ -100,7 +103,7 @@ export default function Home() {
           </div>
           {feast ? (
             <Link to={`/feasts/${feast.id}`} className="feast-preview">
-              <FoodImage src={feast.cover} alt={feast.name} />
+              <FoodImage versions={feast.versions} src={feast.cover} alt={feast.name} />
               <div>
                 <span className="status">开放点菜中</span>
                 <h3>{feast.name}</h3>

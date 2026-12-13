@@ -55,7 +55,14 @@ export default function RecipeDetail() {
             disabled={!r.photos.length}
             aria-label="查看封面大图"
           >
-            <FoodImage src={r.photos[0]?.url} alt={r.name} position={r.photos[0]?.position} />
+            <FoodImage
+              priority
+              large
+              versions={r.photos[0]?.versions}
+              src={r.photos[0]?.url}
+              alt={r.name}
+              position={r.photos[0]?.position}
+            />
             {r.photos.length > 0 && (
               <span>
                 <Expand size={17} />
@@ -65,7 +72,7 @@ export default function RecipeDetail() {
           <div className="photo-thumbs">
             {r.photos.slice(1).map((p) => (
               <button key={p.id} onClick={() => setPhoto(p.source ?? p.url)}>
-                <FoodImage src={p.url} alt={r.name} />
+                <FoodImage versions={p.versions} src={p.url} alt={r.name} />
               </button>
             ))}
           </div>

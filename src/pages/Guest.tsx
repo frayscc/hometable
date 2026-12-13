@@ -210,7 +210,7 @@ export default function Guest() {
     return shell(
       <main className="invitation">
         <div className="invitation-image">
-          <FoodImage src={feast.cover} alt={feast.name} />
+          <FoodImage priority large versions={feast.versions} src={feast.cover} alt={feast.name} />
         </div>
         <div className="invitation-copy">
           <h1>{feast.name}</h1>
@@ -313,7 +313,7 @@ export default function Guest() {
           <div className="confirmation-dishes">
             {selectedRecipes.map((r) => (
               <div key={r.id}>
-                <FoodImage src={r.photos[0]?.url} alt={r.name} />
+                <FoodImage versions={r.photos[0]?.versions} src={r.photos[0]?.url} alt={r.name} />
                 <div>
                   <span className="eyebrow">{r.category}</span>
                   <h3>{r.name}</h3>
@@ -396,6 +396,7 @@ export default function Guest() {
                     aria-label={`查看${r.name}`}
                   >
                     <FoodImage
+                      versions={r.photos[0]?.versions}
                       src={r.photos[0]?.url}
                       alt={r.name}
                       position={r.photos[0]?.position}
@@ -461,7 +462,14 @@ export default function Guest() {
       )}
       {detail && (
         <Modal title={detail.name} onClose={() => setDetail(undefined)}>
-          <FoodImage className="guest-detail-photo" src={detail.photos[0]?.url} alt={detail.name} />
+          <FoodImage
+            large
+            priority
+            className="guest-detail-photo"
+            versions={detail.photos[0]?.versions}
+            src={detail.photos[0]?.url}
+            alt={detail.name}
+          />
           <p>{detail.intro}</p>
           <button
             className="btn primary full"
@@ -482,7 +490,7 @@ export default function Guest() {
           <div className="selected-list">
             {selectedRecipes.map((r) => (
               <div key={r.id}>
-                <FoodImage src={r.photos[0]?.url} alt={r.name} />
+                <FoodImage versions={r.photos[0]?.versions} src={r.photos[0]?.url} alt={r.name} />
                 <span>{r.name}</span>
                 <button
                   className="icon-btn"

@@ -8,9 +8,10 @@ export type Bindings = {
   DB: D1Database
   PHOTOS: R2Bucket
   ADMIN_PASSWORD?: string
+  LOCAL_DEV?: string
   APP_ORIGIN?: string
 }
-type Profile = Pick<Store, 'avatar' | 'host' | 'categories' | 'tags'>
+type Profile = Pick<Store, 'kitchenName' | 'avatar' | 'host' | 'categories' | 'tags'>
 const kitchen = sqliteTable('kitchen', {
   id: integer().primaryKey(),
   revision: integer().notNull(),
@@ -42,7 +43,16 @@ const image = z
   .string()
   .regex(/^(?:\/api\/media\/[a-f0-9]{64}\.(?:jpeg|webp|png)|\/demo\/[0-9]+\.jpg)$/)
 const date = z.iso.datetime({ offset: true })
+const versions = z
+  .object({
+    thumb: image,
+    standard: image,
+    width: z.int().positive().max(1600),
+    plate: z.boolean(),
+  })
+  .optional()
 const photo = z.object({
+  versions,
   id,
   url: image,
   source: image.optional(),
@@ -78,6 +88,7 @@ const feast = z.object({
   welcome: memo,
   date: z.union([date, z.literal('')]),
   deadline: date,
+  versions,
   cover: z.union([image, z.literal('')]),
   recipeIds: list,
   max: z.int().min(0).max(1000),
@@ -94,6 +105,7 @@ export const selection = z.object({
 const order = selection.extend({ id, visitorId: id, feastId: id, updatedAt: date })
 export const payload = z.object({
   revision: z.int().nonnegative(),
+  kitchenName: z.string().trim().min(1).max(30).optional(),
   avatar: image.optional(),
   host: z.string().trim().min(1).max(20),
   categories: z.array(label),
@@ -135,7 +147,7 @@ export async function save(binding: D1Database, input: z.infer<typeof payload>) 
   const db = drizzle(binding)
   // Deliberately violate the revision CHECK on a stale write so D1 rolls back the entire batch.
   const guard = db.update(kitchen).set({
-    profile: { host, avatar: input.avatar, categories, tags },
+    profile: { kitchenName: input.kitchenName, host, avatar: input.avatar, categories, tags },
     revision: sql`CASE WHEN revision=${revision} THEN revision+1 ELSE -1 END`,
   })
   const next = new Map(input.recipes.map((r) => [r.id, r]))

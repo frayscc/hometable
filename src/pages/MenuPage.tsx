@@ -5,17 +5,19 @@ import { connected, request } from '../data/api'
 import { useStore } from '../data/repository'
 import { publicMenu, type Menu } from '../data/menu'
 
-export default function MenuPage() {
+export default function MenuPage({ initial }: { initial?: Menu }) {
   const store = useStore()
-  const [remote, setRemote] = useState<Menu>()
+  const [remote, setRemote] = useState<Menu | undefined>(initial)
   const [failed, setFailed] = useState(false)
   const [selected, select] = useState('')
   const [filter, filterBy] = useState('')
   useEffect(() => {
     if (!connected) return
-    let active = true
+    let active = true,
+      pending = false
     const refresh = () => {
-      if (!document.hidden)
+      if (!document.hidden && !pending) {
+        pending = true
         void request<Menu>('menu')
           .then((menu) => {
             if (active) {
@@ -26,14 +28,18 @@ export default function MenuPage() {
           .catch(() => {
             if (active) setFailed(true)
           })
+          .finally(() => {
+            pending = false
+          })
+      }
     }
-    refresh()
-    window.addEventListener('focus', refresh)
+    if (!initial) refresh()
+    document.addEventListener('visibilitychange', refresh)
     return () => {
       active = false
-      window.removeEventListener('focus', refresh)
+      document.removeEventListener('visibilitychange', refresh)
     }
-  }, [])
+  }, [initial])
   const menu = connected ? remote : publicMenu(store, store.recipes)
   const dishes = menu?.dishes ?? []
   const categories = [...new Set(dishes.map((d) => d.category).filter(Boolean))]
@@ -60,7 +66,7 @@ export default function MenuPage() {
               {menu.avatar && <img src={menu.avatar} alt="主人头像" />}
               <div>
                 <p>{menu.host}</p>
-                <h1>家常菜单</h1>
+                <h1>{menu.kitchenName || '家常菜单'}</h1>
               </div>
             </section>
             {categories.length > 1 && (
@@ -76,10 +82,16 @@ export default function MenuPage() {
             <div className="recipe-grid">
               {dishes
                 .filter((d) => !current || current === d.category)
-                .map((d) => (
+                .map((d, i) => (
                   <button className="menu-dish" key={d.id} onClick={() => select(d.id)}>
                     <div className="recipe-image">
-                      <FoodImage src={d.cover} position={d.position} alt="" />
+                      <FoodImage
+                        priority={i === 0}
+                        versions={d.versions}
+                        src={d.cover}
+                        position={d.position}
+                        alt=""
+                      />
                     </div>
                     <strong>{d.name}</strong>
                     <span className="muted">{d.category}</span>
@@ -89,7 +101,14 @@ export default function MenuPage() {
             {detail && (
               <Modal title={detail.name} onClose={() => select('')}>
                 <div className="recipe-image">
-                  <FoodImage src={detail.cover} alt={detail.name} position={detail.position} />
+                  <FoodImage
+                    large
+                    priority
+                    versions={detail.versions}
+                    src={detail.cover}
+                    alt={detail.name}
+                    position={detail.position}
+                  />
                 </div>
                 <p className="menu-intro">{detail.intro || detail.category}</p>
               </Modal>

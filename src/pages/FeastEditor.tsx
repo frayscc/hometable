@@ -25,6 +25,7 @@ export default function FeastEditor() {
           date: '',
           deadline: localDateTime(Date.now() + 3 * 86400000),
           cover: recipes[0]?.photos[0]?.url || '',
+          versions: recipes[0]?.photos[0]?.versions,
           recipeIds: [],
           max: 5,
           allowEdit: true,
@@ -173,7 +174,7 @@ export default function FeastEditor() {
           </div>
         </div>
         <div className="feast-cover-field">
-          <FoodImage src={d.cover} alt="家宴封面" />
+          <FoodImage versions={d.versions} src={d.cover} alt="家宴封面" />
           <label className="btn">
             <ImagePlus size={16} />
             更换家宴封面
@@ -186,7 +187,8 @@ export default function FeastEditor() {
                 if (f) {
                   setBusy(true)
                   try {
-                    field('cover', await localPhoto(f))
+                    const cover = await localPhoto(f)
+                    setD((prev) => ({ ...prev, cover, versions: undefined }))
                   } catch (err) {
                     setError((err as Error).message)
                   } finally {
@@ -250,7 +252,7 @@ export default function FeastEditor() {
                 )
               }
             >
-              <FoodImage src={r.photos[0]?.url} alt={r.name} />
+              <FoodImage versions={r.photos[0]?.versions} src={r.photos[0]?.url} alt={r.name} />
               <div>
                 <strong>{r.name}</strong>
                 <small>{r.category}</small>

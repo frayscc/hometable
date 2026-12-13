@@ -2,6 +2,7 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 export default defineConfig({
+  build: { copyPublicDir: false },
   plugins: [react(), tailwindcss()],
   server: {
     host: '127.0.0.1',
@@ -15,6 +16,7 @@ export default defineConfig({
         '**/.dev.vars*',
         '**/.wrangler/**',
         '**/.local/**',
+        '**/fonts/jiangang/**',
       ],
     },
   },

@@ -36,3 +36,12 @@ public/fonts/jiangang/
 .dev.vars*
 .env*
 .local/
+
+# Private font inputs must stay outside tracked assets.
+*.otf
+*.ttf
+*.OTF
+*.TTF
+*.woff
+*.woff2
+!public/fonts/open/*.woff2

@@ -1,6 +1,6 @@
 import { chromium } from '@playwright/test'
 import fs from 'node:fs/promises'
-const manifest = JSON.parse(await fs.readFile('public/fonts/jiangang/manifest.json', 'utf8'))
+const manifest = JSON.parse(await fs.readFile('public/fonts/open/manifest.json', 'utf8'))
 const browser = await chromium.launch()
 const results = []
 try {
@@ -10,11 +10,12 @@ try {
     const failed = []
     page.on('requestfailed', (r) => failed.push(r.url()))
     await page.goto(`http://localhost:5173${path}`)
+    await page.locator('h1').first().waitFor()
     await page.evaluate(() => document.fonts.ready)
     const resources = await page.evaluate(() =>
       performance
         .getEntriesByType('resource')
-        .filter((r) => r.name.includes('/fonts/jiangang/') && r.name.endsWith('.woff2'))
+        .filter((r) => r.name.includes('/fonts/open/') && r.name.endsWith('.woff2'))
         .map((r) => ({ file: r.name.split('/').pop(), bytes: r.encodedBodySize })),
     )
     const bytes = resources.reduce(
@@ -29,9 +30,9 @@ try {
     const rendered = await c.send('CSS.getPlatformFontsForNode', { nodeId })
     results.push({ path, files: resources.map((r) => r.file), bytes, rendered, failed })
     if (path === '/') {
-      await page.screenshot({ path: 'artifacts/jiangang-home-desktop.png', fullPage: true })
+      await page.screenshot({ path: 'artifacts/open-home-desktop.png', fullPage: true })
       await page.setViewportSize({ width: 390, height: 844 })
-      await page.screenshot({ path: 'artifacts/jiangang-home-mobile.png', fullPage: true })
+      await page.screenshot({ path: 'artifacts/open-home-mobile.png', fullPage: true })
     }
     await context.close()
   }

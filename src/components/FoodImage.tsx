@@ -1,0 +1,135 @@
+import { useEffect, useRef, useState } from 'react'
+import { Utensils } from 'lucide-react'
+import type { Versions } from '../types'
+import { transparent } from '../data/transparency'
+
+type Props = {
+  src?: string
+  alt: string
+  position?: string
+  className?: string
+  versions?: Versions
+  priority?: boolean
+  large?: boolean
+}
+const pending = new Set<() => void>()
+let active = 0
+function pump() {
+  while (active < 3 && pending.size) {
+    const start = pending.values().next().value!
+    pending.delete(start)
+    start()
+  }
+}
+export function FoodImage(props: Props) {
+  return (
+    <Picture
+      key={String(props.src) + '-' + String(props.priority) + '-' + String(!!props.versions)}
+      {...props}
+    />
+  )
+}
+function Picture({
+  src,
+  alt,
+  position,
+  className = '',
+  versions,
+  priority = false,
+  large = false,
+}: Props) {
+  const ref = useRef<HTMLImageElement>(null)
+  const queued = !priority && !!versions
+  const [ready, setReady] = useState(!queued)
+  const [retry, setRetry] = useState(0)
+  const [legacy, setLegacy] = useState(false)
+  const finish = useRef(() => {})
+  useEffect(() => {
+    if (!queued || !src || !ref.current) return
+    const start = () => {
+      active++
+      let running = true
+      const timer = setTimeout(() => finish.current(), 15000)
+      finish.current = () => {
+        if (running) {
+          running = false
+          clearTimeout(timer)
+          active--
+          pump()
+        }
+      }
+      setReady(true)
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          observer.disconnect()
+          pending.add(start)
+          pump()
+        }
+      },
+      { rootMargin: '260px' },
+    )
+    observer.observe(ref.current)
+    return () => {
+      observer.disconnect()
+      pending.delete(start)
+      finish.current()
+    }
+  }, [queued, src])
+  if (!src || retry === 2)
+    return (
+      <div className={'placeholder ' + className}>
+        <Utensils size={30} strokeWidth={1} />
+        <span>{src ? '照片暂时无法加载' : '等一张餐桌上的照片'}</span>
+      </div>
+    )
+  const v = versions
+  const connection = (
+    navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }
+  ).connection
+  const reduced = !large && (connection?.saveData || connection?.effectiveType?.includes('2g'))
+  const candidates =
+    v && !reduced
+      ? [
+          v.thumb + ' ' + Math.min(v.width, 320) + 'w',
+          ...(v.width > 320 ? [v.standard + ' ' + Math.min(v.width, 800) + 'w'] : []),
+          ...(large && v.width > 800 ? [src + ' ' + v.width + 'w'] : []),
+        ].join(', ')
+      : undefined
+  return (
+    <img
+      ref={ref}
+      key={retry}
+      alt={ready ? alt : ''}
+      decoding="async"
+      loading={priority ? 'eager' : 'lazy'}
+      fetchPriority={priority ? 'high' : 'auto'}
+      className={className + ((v?.plate ?? legacy) ? ' plate' : '')}
+      style={{ objectPosition: position, visibility: ready ? 'visible' : 'hidden' }}
+      sizes={
+        v
+          ? large
+            ? '(max-width: 760px) 92vw, 650px'
+            : '(max-width: 760px) 43vw, 300px'
+          : undefined
+      }
+      srcSet={ready && !retry ? candidates : undefined}
+      src={
+        ready
+          ? retry
+            ? (v?.thumb ?? src)
+            : ((reduced ? v?.thumb : v?.standard) ?? src)
+          : undefined
+      }
+      onLoad={(e) => {
+        finish.current()
+        if (!v && !src.startsWith('/demo/')) setLegacy(transparent(e.currentTarget))
+      }}
+      onError={() => {
+        finish.current()
+        setRetry((n) => Math.min(n + 1, 2))
+      }}
+    />
+  )
+}

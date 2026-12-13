@@ -95,7 +95,7 @@ export default function Recipes() {
           <div className="recipe-list">
             {filtered.map((r) => (
               <Link key={r.id} to={`/recipes/${r.id}`}>
-                <FoodImage src={r.photos[0]?.url} alt={r.name} />
+                <FoodImage versions={r.photos[0]?.versions} src={r.photos[0]?.url} alt={r.name} />
                 <div>
                   <h3>{r.name}</h3>
                   <p>{r.intro}</p>

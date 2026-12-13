@@ -1,3 +1,4 @@
+import type { Menu } from './menu'
 import { connected, persist, request } from './api'
 import { useSyncExternalStore } from 'react'
 import type { Store, Feast } from '../types'
@@ -41,13 +42,14 @@ let revision = 0
 let generation = 0
 let guestToken = ''
 let queue = Promise.resolve()
-export async function loadKitchen(token: string) {
+export async function loadKitchen(token: string, home = false) {
   const seq = ++generation
   guestToken = token
-  const data = await request<Store & { revision?: number }>(
-    token ? 'invite/' + encodeURIComponent(token) : 'owner/kitchen',
+  const data = await request<Menu | (Store & { revision?: number })>(
+    token ? 'invite/' + encodeURIComponent(token) : home ? 'home' : 'owner/kitchen',
   )
   if (generation !== seq) return
+  if ('dishes' in data) return data
   revision = data.revision ?? 0
   // Only unsubmitted selections are cached in this browser tab. The server
   // is authoritative for submitted orders, allowed dishes and visitor identity.
@@ -126,6 +128,19 @@ export const repository = {
     })
     queue = task.catch(() => {})
     return task
+  },
+  async optimize() {
+    const { optimizePhotos } = await import('./images')
+    const original = state
+    const next = structuredClone(original)
+    const count = await optimizePhotos(next, true)
+    if (count)
+      await repository.update((draft) => {
+        if (original !== state) throw new Error('厨房已更新，请重试')
+        draft.recipes = next.recipes
+        draft.feasts = next.feasts
+      })
+    return count
   },
   reset() {
     if (connected) return

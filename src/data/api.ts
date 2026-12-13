@@ -10,6 +10,7 @@ export class ApiError extends Error {
 }
 export async function request<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
   const res = await fetch('/api/' + path, {
+    signal: method === 'GET' ? AbortSignal.timeout(30000) : undefined,
     method,
     headers: body instanceof Blob ? {} : { 'Content-Type': 'application/json' },
     body: body instanceof Blob ? body : JSON.stringify(body),
@@ -28,6 +29,12 @@ export async function mapPhotos(store: Store, convert: (src: string) => Promise<
     if (!cache.has(src)) cache.set(src, await convert(src))
     return cache.get(src)!
   }
+  for (const item of [...store.recipes.flatMap((r) => r.photos), ...store.feasts]) {
+    if (item.versions) {
+      item.versions.thumb = await transform(item.versions.thumb)
+      item.versions.standard = await transform(item.versions.standard)
+    }
+  }
   if (store.avatar) store.avatar = await transform(store.avatar)
   for (const r of store.recipes)
     for (const p of r.photos) {
@@ -38,6 +45,13 @@ export async function mapPhotos(store: Store, convert: (src: string) => Promise<
 }
 export async function persist(store: Store, revision: number, restore = false) {
   const next = structuredClone(store)
+  if (
+    next.recipes.some((r) => r.photos.some((p) => !p.versions && p.url.startsWith('data:'))) ||
+    next.feasts.some((f) => !f.versions && f.cover.startsWith('data:'))
+  ) {
+    const { optimizePhotos } = await import('./images')
+    await optimizePhotos(next, false)
+  }
   await mapPhotos(next, async (src) => {
     if (!src.startsWith('data:image/')) return src
     const blob = await (await fetch(src)).blob()
@@ -54,6 +68,7 @@ export async function persist(store: Store, revision: number, restore = false) {
     recipes,
     feasts,
     host,
+    kitchenName: next.kitchenName,
     avatar: next.avatar,
     tags,
     categories,

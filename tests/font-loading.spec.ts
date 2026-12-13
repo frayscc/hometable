@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import fs from 'node:fs'
 type Shard = { file: string; bytes: number; unicodes: number[] }
-const manifest = JSON.parse(fs.readFileSync('public/fonts/jiangang/manifest.json', 'utf8')) as {
+const manifest = JSON.parse(fs.readFileSync('public/fonts/open/manifest.json', 'utf8')) as {
   mappedCharacters: number
   sourceBytes: number
   shards: Shard[]
@@ -11,13 +11,14 @@ test('字体分包：完整且不重叠，首屏仅加载所需包，新文字�
   expect(new Set(points).size).toBe(points.length)
   expect(points.length).toBe(manifest.mappedCharacters)
   await page.goto('/')
+  await page.locator('.dish-title h1').waitFor()
   await page.evaluate(() => document.fonts.ready)
   const loaded = () =>
     page.evaluate(() =>
       performance
         .getEntriesByType('resource')
         .map((r) => r.name)
-        .filter((n) => n.includes('/fonts/jiangang/') && n.endsWith('.woff2'))
+        .filter((n) => n.includes('/fonts/open/') && n.endsWith('.woff2'))
         .map((n) => n.split('/').pop()!),
     )
   const first = await loaded()

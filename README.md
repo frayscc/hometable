@@ -1,121 +1,88 @@
-# HomeTable
+# HomeTable · 私人料理手记与家庭点菜
 
-私人料理手记与家庭点菜系统。前端已验收，第三阶段采用 Cloudflare Workers、Hono、Drizzle、D1、R2 和 Workers Static Assets。正式站为 https://hometable.frayde.com 。
+用一本中文料理手记记录做法、照片和心得。挑几道菜公开给朋友看，家宴前分享邀请链接或二维码，收齐点单后决定每道菜的份数。主人用通行密钥登录，访客无需账号。
 
-## 从 GitHub 构建，在 Cloudflare 手动发布
-
-在 Cloudflare 的 Workers & Pages 打开已有的 `hometable`，进入 Settings → Builds → Connect，授权 GitHub 仅读取 `frayscc/hometable`。沿用现有域名、D1 和私有 R2。无需在 GitHub 设置令牌。
-
-| 配置 | 值 |
+| 入口 | 能做什么 |
 | --- | --- |
-| 生产分支 | `main` |
-| 根目录 | 仓库根目录 |
-| Build command | `npm run build:production` |
-| Deploy command | `npm run cf:upload` |
-| 非生产分支构建 | 关闭 |
+| 首页及 `/menu` | 匿名浏览主人公开的菜名、分类、简介和封面。昵称与头像也对外可见。 |
+| `/settings` | 主人登录、更换头像、设置厨房名称、管理分类、备份及优化旧照片。 |
+| 菜谱 | 新建、收藏、裁切、重新取景、查看原有底图。默认私密。 |
+| 家宴 | 自选菜品、限选、截止时间、邀请轮换、点单汇总。昵称相同也保留独立订单。 |
 
-保存前确认 Deploy command 为上表中的命令。每次推送后 Cloudflare 生成候选版本，线上流量保持不变。在 Deployments → Version History 选择对应版本，点击 Deploy，将流量设为 100% 并确认。参见 [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/)。
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/frayscc/hometable)
 
-生产配置为 `wrangler.production.jsonc`。当前生产 D1 已执行 0001 和 0002，本版无需迁移。发布不会重置通行密钥、菜谱或照片。未来有新迁移时，单独审查并执行。可在本机运行 `npm run build:production && npm run cf:upload -- --dry-run` 验证打包。
+按钮读取上游默认分支。**VNext 合并前**，请仅在包含本分支代码的独立仓库测试，替换按钮链接的 `url` 为自己的仓库地址。已有厨房请先读[升级指南](docs/UPGRADE.md)，不要重新点按钮创建另一套餐桌。
 
-## 公开菜单
+## 第一次部署
 
-访客打开首页即可浏览。已登录的主人可在 `/menu` 查看公开效果，在 `/settings` 更换或移除头像。头像和昵称公开显示。新旧菜品默认私密，在编辑页勾选「公开这道菜」并保存即可展示菜名、分类、封面和简介。取消勾选并保存后停止公开。家宴仍需邀请。访客已经保存的副本无法撤回。
+1. 准备 GitHub 和 Cloudflare 账户，选择 Workers Free，按[官方说明](https://developers.cloudflare.com/r2/get-started/)启用 R2。可能需要完成结算设置。用量超出免费额度可能产生费用，请查看账户用量。无需 VPS 或外部 CDN。
+2. 点击按钮，授权创建自己的项目仓库。选择一个未使用的 Worker 名称。根目录为 `/`，生产分支为 `main`，构建命令为 `npm run build`，首次部署命令为 `npm run deploy`。确认使用根目录的 `wrangler.jsonc`。已有同名资源时先检查归属，给新项目使用独立资源。
+3. [Cloudflare 按钮](https://developers.cloudflare.com/workers/platform/deploy-buttons/)支持自动配置 D1 和 R2。核对 Worker 绑定中的 `DB` 指向新 D1，`PHOTOS` 指向私有 R2。保留 R2 的公开访问关闭状态。按钮不会替你确定最终域名或注册主人。若模板 ID 仍是全零、没有建好资源或没有迁移权限，请按下文补齐。
+4. **先确定长期使用的网址，再注册通行密钥。** 可选 Worker 详情显示的完整 `https://名称.子域.workers.dev`。使用自己的域名时，在 Cloudflare 托管该区域，进入 Worker → 设置 → 域和路由 → 添加 → [自定义域](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)，等待 DNS 和证书生效。检查已有记录，避免覆盖其他站点。
+5. 在 Worker 运行时的「变量和机密」里新增文本变量 `APP_ORIGIN`，值为最终 HTTPS 地址，含协议，不含末尾斜杠、路径或通配符。保存并发布变量。也可以在自己的 Wrangler 配置中添加 `"vars":{"APP_ORIGIN":"https://你的正式域名"}`。不要仅设为构建变量。未配置或域名不匹配时，API 拒绝访问。使用自定义域名后可在自己的配置关闭 `workers_dev`。
+6. 访问正式域名的 `/api/home`。匿名空厨房应返回含空 `dishes` 的 JSON。403 请检查地址，503 请检查迁移。再按下节认领厨房。
 
-## 正式站与主人登录
+### 安全认领
 
-- 构建只发布白名单资源，排除演示照片和方正字体文件。优先匹配设备上的坚刚楷书，回退到马善政。
-- 空厨房由拥有 Cloudflare D1 写权限的管理员在项目根目录运行 `node scripts/issue-bootstrap.mjs`。随机密码仅保存于本机 `.local/bootstrap-*.txt`，生产 D1 保存摘要，有效期 24 小时。过期未注册时重新运行。请勿将文件上传、提交或分享。
-- 在正式域名完成设备验证后，第一把通行密钥入库时即删除摘要。取消注册可重试。注册完成后删除本机密码文件。登录后五分钟内在厨房设置中添加独立备用密钥，超时请退出再登录。访客沿用邀请链接。
-- 若丢失所有密钥，先确认云账号安全并备份 D1。仅在确需撤销全部主人设备时，由管理员在生产 D1 控制台依次执行 `DELETE FROM ceremonies;`、`DELETE FROM sessions;`、`DELETE FROM passkeys;`，再签发新的初始化密码。这会撤销所有主人登录凭据，保留菜谱与照片。日常更新无需执行。
-- 登录逻辑在 `worker/auth.ts`，表和一次性消费触发器在 `migrations/0002_passkeys.sql`。本机与正式站的凭据和数据互相独立。
+在自己的电脑安装 Node.js 22.12+ 或 24，下载并解压自己的仓库，在项目目录执行下行命令。该步骤只用 Node 内置库，不需要登录 Wrangler。
 
-## 第三阶段本机版
+```sh
+node scripts/issue-bootstrap.mjs --console
+```
 
-使用 Node.js 24。首次运行以下命令。
+把终端生成的 **SQL** 复制到刚绑定的 D1 → 控制台执行。只有返回一行 `expires` 时，本次密码才有效。密码保存在终端显示的本地 `.local/bootstrap-*.txt` 文件，数据库只接收摘要。已有有效密码或已注册主人时无法覆盖。不要在公共构建日志中运行，不要上传密码文件。
+
+在正式域名打开 `/settings`，输入密码并按设备提示创建通行密钥。密码在签发后 24 小时或首次注册成功时失效，取消注册可重试。过期且尚未注册可重新签发。删除本地密码文件。建议在登录后五分钟内添加独立的备用密钥，超时可退出再登录。
+
+新厨房可设置名称、主人昵称、头像，保存后点「我的厨房」。若要导入备份，请在首次保存资料或上传头像**之前**导入。家宴链接和二维码使用当前已验证站点地址，访客身份保存在该站点的 Cookie 中。换浏览器或清除 Cookie 会得到新身份。
+
+### 资源或初始化没有自动完成
+
+在自己的 Cloudflare 控制台新建 D1 和私有 R2，将自己的仓库中 `wrangler.jsonc` 的数据库名、数据库 ID 和桶名改为实际值，绑定名保持 `DB`、`PHOTOS`。也可在本地安装依赖并用以下命令检查。先确认当前账户和资源归属。
 
 ```sh
 npm ci
+npx wrangler login
+npx wrangler whoami
+npx wrangler d1 migrations list DB --remote --config wrangler.jsonc
+npx wrangler d1 migrations apply DB --remote --config wrangler.jsonc
+```
+
+首次 `npm run deploy` 会先应用待执行迁移，再发布通用 Worker。迁移权限不足时，手动应用后把首次发布命令改为 `npx wrangler deploy --config wrangler.jsonc --keep-vars`。D1 用迁移表记录进度。不要单独重放初始化 SQL，不要清空已有库。后续发布建议切换到[候选版本模式](docs/UPGRADE.md)。
+
+## 字体、照片和备份
+
+默认标题使用随仓库分发的 [马善政 OFL 字体](public/fonts/OFL-MaShanZheng.txt)，按需加载 WOFF2 分包。网页无须本机安装字体。方正坚刚楷书等商业字体须另获许可，见[授权及构建方法](public/fonts/README.md)。
+
+「厨房设置 → 导出备份」保存菜谱、分类、标签、家宴、已提交点单、头像、个人照片和取景底图。明文文件请加密保存。仅支持导入尚未写入的厨房，邀请链接重新签发，登录凭据、会话与访客草稿不迁移。另行备份 D1 和 R2 可保留完整部署状态。旧照片可在设置中每批优化最多 10 张，详情见[升级指南](docs/UPGRADE.md)。
+
+## 常见问题
+
+| 现象 | 检查方法 |
+| --- | --- |
+| DNS 异常、证书不匹配 | 查看域名状态、权威解析和证书签发情况，对比不同网络。不要忽略证书告警或固定边缘 IP。 |
+| API 403、Passkey 失败 | 核对浏览器地址与 APP_ORIGIN 完全一致，使用系统浏览器和 HTTPS。换域名见升级指南。 |
+| 手机图片空白 | 检查媒体请求状态。404 可能是取消公开、链接轮换、过期或对象缺失。检查私有桶绑定。200 仍慢可看 Server-Timing。禁止给 API 设置整站强制缓存。 |
+| 字体外观不同 | 查看 `/fonts/title.css` 与所需 WOFF2 是否成功、是否返回 HTML。检查字体授权构建参数、字符覆盖和缓存。 |
+| 菜谱还没显示 | 在菜谱编辑中勾选「公开这道菜」并保存。已登录主人可直接打开 `/menu` 预览。 |
+
+## 开发和验证
+
+```sh
+npm ci
+npx playwright install chromium webkit
 npm run dev:app
 ```
 
-打开 [我的厨房](http://localhost:8787/)。首次启动脚本会在项目根目录创建仅当前用户可读写的 `.dev.vars`，本机首次注册通行密钥时使用 `ADMIN_PASSWORD=` 后面的值。不要分享这个文件。脚本只应用本地迁移，不会创建远程资源。修改前端后用 `npm run build` 更新静态文件。
-
-- 新厨房初始为空。若要保留原型记录，请在首次保存任何数据之前导入。
-- 另启 `npm run dev`，在原录入数据的浏览器和地址打开 [原型设置](http://localhost:5173/settings)，选择「导出备份」。在 [新版厨房设置](http://localhost:8787/settings) 中选择「导入备份」。请只导入可信的 HomeTable 文件。
-- 导出包含菜谱、分类标签、家宴、已提交点单、个人照片和取景底图。演示照片保留本地路径。导出不保留登录会话、访客草稿或有效邀请令牌。备份为明文，请保存在私人位置。导入时重新签发邀请，旧点单作为历史保留。导入后原型数据不会被覆盖。
-- 数据目录为 `.wrangler/state`，不要将它当作构建缓存删除。设置页可检查上传超过七天且当前未被菜谱或家宴引用的照片，手动确认才删除。删除照片前先导出备份。
-- 使用另一浏览器或独立隐私窗口在同一台电脑打开邀请链接体验。主人和访客端在页面可见时每十秒检查更新。切换浏览器或清除 Cookie 会生成新的访客身份。本机模式下，微信及其他设备不能访问回环地址。
-
-## 第三阶段工程与验证
-
-`worker/index.ts` 提供同源 API、登录及媒体访问。主人会话默认七天，访客 Cookie 默认九十天。主人使用通行密钥登录。访客只收到开放的菜品简介和封面以及本人的提交。关闭、过期及换令牌后立即禁止新请求。已加载的页面在下次检查时更新。
-
-`migrations/0001_kitchen.sql` 定义厨房配置、菜谱、家宴、点单、会话与登录限流表。`worker/db.ts` 管理 Drizzle 查询和写入校验。主人提交带版本号的厨房快照，服务端只写变动行，旧版本需刷新。访客点单独立写入，不随主人保存而覆盖。照片单独上传 R2，取内容哈希作为文件名。单次 API 请求限制 8 MiB。此版本面向私人厨房，备份在浏览器内存中打包。
+打开 http://localhost:8787/settings 。本机专用 `wrangler.local.jsonc` 使用隔离数据库和 `.dev.vars` 中随机生成的初始化密码。仅本机 HTTP 回环允许此方式。不要将开发服务器暴露到公网。`npm run dev` 保留使用 LocalStorage 的前端原型，示例图片来自 TheMealDB，仅作开发演示。正式资源白名单排除演示照片和字体样张。
 
 ```sh
-npx playwright install chromium
 npm run build
 npm run lint
 npm test
 npm run test:app
+npm run test:deploy
+RUNS=3 CAPTURE=1 node scripts/measure.mjs
 ```
 
-`npm test` 在原型上做 UI 回归。`npm run test:app` 构建完整应用，在 8791 端口使用独立的 `.wrangler/test-*` 目录测试后端，不操作日常厨房。默认配置中的 D1 ID 为本机占位值。不要将 Wrangler 开发端口暴露到公网。
-
-## 保留的原型
-
-```sh
-npm run dev
-```
-
-### 原型体验入口
-
-- `/` 我的厨房
-- `/recipes` 菜谱作品集（分类、标签、搜索、收藏、排序、列表/网格）
-- `/recipes/new` 写料理手记；`/recipes/r1` 完整详情；详情中编辑
-- `/feasts` 家宴；`/feasts/new` 创建；`/feasts/f1` 点单、汇总、最终菜单与邀请管理
-- `/settings` 主人昵称、分类排序/重命名、标签管理与开发数据恢复
-- `/invite/saturday-table` 好友邀请；输入昵称后完成菜单、确认、提交成功
-- `/invite/winter-table` 已关闭；`/invite/expired-table` 已过期；未知令牌显示邀请不存在/已更新
-- 开发页面右下角“原型体验”可切换主人/好友与成功示例。该入口与恢复按钮在 production build 中移除。
-
-### 原型验收路径
-
-1. 菜谱：分类筛选 → 查看详情和大图 → 新建 → 上传多张本地图片 → 拖拽排序/设封面/调整取景 → 保存 → 编辑 → 刷新。
-2. 家宴：新建名称、截止时间 → 分类搜索与选菜 → 创建 → 复制链接/二维码 → 预览好友邀请。
-3. 好友：填写昵称 → 选菜 → 查看已选 → 下一步 → 备注 → 提交。返回主人对应家宴，可看到新点单。
-4. 主人：好友点单 → 按菜品汇总 → 加入最终菜单 → 调整制作份数/再加一道。
-5. 邀请：关闭或重新生成 → 访问旧链接 → 失效页；原点单仍在。延长截止时间可模拟恢复到期邀请。
-
-## 技术与组织
-
-React + Vite + TypeScript strict + Tailwind CSS（Vite 插件）+ React Router + Lucide + QRCode。视觉样式集中在 `src/index.css`；本项目使用具名 CSS 与统一变量组织杂志式页面，Tailwind 可供后续局部扩展。
-
-- `src/types.ts` 领域类型
-- `src/data/seed.ts` 26 道菜、9 分类、3 场家宴、8 份点单
-- `src/data/repository.ts` Repository 接口与本地实现、跨标签 storage 同步
-- `src/data/images.ts` 本地图片验证、缩放、压缩
-- `src/components/` 共用布局、反馈、灯箱、弹窗与卡片
-- `src/pages/` 主人和好友页面，好友端不展示管理导航或其他人的点单
-- `tests/` Playwright 完整流程、邀请规则、响应式与边界数据
-- `artifacts/` 浏览器截图；`ACCEPTANCE.md` 检查记录
-
-### 原型边界
-
-所有记录存于当前浏览器同一源的 LocalStorage；清理浏览器会丢失。图片长边最多 1600px。普通照片保存为 JPEG，带透明通道的餐盘保存为 WebP（不支持时回退 PNG），均使用 Data URL，受到本地存储配额约束；保存失败保留表单内容。可少量上传体验，正式版本将使用 R2。
-
-好友使用 UUID 访客标识，昵称不是身份凭据。同名不会覆盖点单。每个家宴保留独立昵称、选菜与备注。邀请关闭、过期、换令牌都由原型前端模拟；后续必须在服务端检查。复制邀请链接仅支持当前浏览器现存数据，不提供跨设备同步；没有真实隐私隔离与认证，不应存放敏感信息。
-
-菜品照片按 4∶3 展示。上传其他比例的照片会依次弹出取景工具。拖动或用方向键移动照片，可通过滑杆、加减按钮或双指缩放。取消时跳过该张新增照片，重新裁切时取消则保留先前构图。透明图默认完整居中，保留透明留白。浏览器保存压缩底图与裁切后的图片，重新取景从底图开始。Markdown 支持基础加粗、分段与标题文本，非完整 Markdown 编辑器。
-
-示例图片集中于 `public/demo`，原始地址与详情页保存在 `sources.json`。TheMealDB 明确允许开发测试使用 API key 1（https://www.themealdb.com/api.php），本项目仅用于本地原型展示；图片不是主人拍摄或上传的作品，正式上线前应移除并核验生产使用授权。`scripts/download-demo.mjs` 生成来源清单，不在运行时调用 API。
-
-
-## 设计文档
-
-见 `PRODUCT.md`、`DESIGN.md`、`AGENTS.md`。已检查指定 Skills；taste-front / Awesome DESIGN.md 未安装；本机 ui-ux-pro-max 只有 catalog 条目，无完整脚本或设计库，未声称启用该工作流。
-
-## 坚刚楷书的网页加载
-
-当前标题采用本机安装的「方正字迹-坚刚楷书 简繁」。通过 `scripts/prepare-jiangang.py` 生成 WOFF2 与 unicode-range 分包，按页面文字自动请求；不加载原始17MB TTF。生成资源被 Git 忽略，换机器后需使用自己的字体源重新生成，步骤见 `public/fonts/README.md`。转换不代表取得额外授权；当前未发布。
+参阅[性能与验收报告](docs/PERFORMANCE.md)、[产品说明](PRODUCT.md)和[设计规范](DESIGN.md)。

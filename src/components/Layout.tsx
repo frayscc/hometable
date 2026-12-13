@@ -89,7 +89,7 @@ function RecipeSearch() {
           <div>
             {matches.map((r) => (
               <Link onClick={() => dialog.current?.close()} key={r.id} to={`/recipes/${r.id}`}>
-                <FoodImage src={r.photos[0]?.url} alt="" />
+                <FoodImage versions={r.photos[0]?.versions} src={r.photos[0]?.url} alt="" />
                 {r.name}
                 <ArrowUpRight size={18} />
               </Link>

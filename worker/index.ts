@@ -12,12 +12,12 @@ app.use('*', async (c, next) => {
   c.header('X-Content-Type-Options', 'nosniff')
   c.header('Referrer-Policy', 'no-referrer')
   const url = new URL(c.req.url)
-  if (
-    c.env.APP_ORIGIN
-      ? url.origin !== c.env.APP_ORIGIN
-      : !['localhost', '127.0.0.1'].includes(url.hostname)
-  )
-    return c.notFound()
+  const local =
+    url.protocol === 'http:' &&
+    ['localhost', '127.0.0.1'].includes(url.hostname) &&
+    c.env.LOCAL_DEV === '1'
+  if (c.env.APP_ORIGIN ? url.protocol !== 'https:' || url.origin !== c.env.APP_ORIGIN : !local)
+    return c.json({ error: '请在 Worker 中配置正式 HTTPS 地址 APP_ORIGIN' }, 403)
   if (c.req.method !== 'GET' && c.req.header('Origin') !== new URL(c.req.url).origin)
     return c.json({ error: '请求来源无效' }, 403)
   await next()
@@ -30,6 +30,7 @@ app.use(
   }),
 )
 app.onError((err, c) => {
+  if (/no such table/i.test(err.message)) return c.json({ error: '请先完成 D1 数据库迁移' }, 503)
   if (err instanceof SyntaxError) return c.json({ error: '数据格式错误' }, 400)
   console.error('HomeTable request failed', err.name)
   return c.json({ error: '服务暂时无法保存，请稍后重试' }, 500)
@@ -100,20 +101,37 @@ app.post('/owner/unused-photos', async (c) => {
       if (photo.source) used.add(photo.source)
     }
   if (data.avatar) used.add(data.avatar)
+  for (const item of [...data.feasts, ...data.recipes.flatMap((r) => r.photos)]) {
+    if (item.versions) {
+      used.add(item.versions.thumb)
+      used.add(item.versions.standard)
+    }
+  }
   const unused = keys.filter((key) => !used.has('/api/media/' + key))
   if (remove === true)
     for (let i = 0; i < unused.length; i += 100) await c.env.PHOTOS.delete(unused.slice(i, i + 100))
   return c.json({ count: unused.length })
 })
-app.get('/menu', async (c) => {
+app.get('/home', async (c, next) => {
+  if (await admin(c)) return c.json(await snapshot(c.env.DB))
+  return next()
+})
+app.on('GET', ['/menu', '/home'], async (c) => {
   const db = c.env.DB
-  const [head, rows] = await db.batch<Record<string, string>>([
+  const [schema, head, rows] = await db.batch<Record<string, string>>([
+    db.prepare(
+      "SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('passkeys','kitchen','recipes','bootstrap','ceremonies','sessions','feasts','orders','login_limits')",
+    ),
     db.prepare('SELECT profile FROM kitchen WHERE id=1'),
     db.prepare(
       "SELECT data FROM recipes WHERE json_type(data,'$.published')='true' ORDER BY json_extract(data,'$.createdAt') DESC",
     ),
   ])
-  const profile = JSON.parse(String(head.results[0].profile)) as Pick<Store, 'host' | 'avatar'>
+  if (Number(schema.results[0].n) !== 9) return c.json({ error: '请先完成 D1 数据库迁移' }, 503)
+  const profile = JSON.parse(String(head.results[0].profile)) as Pick<
+    Store,
+    'host' | 'avatar' | 'kitchenName'
+  >
   return c.json(
     publicMenu(
       profile,
@@ -125,16 +143,17 @@ app.get('/media/:key', async (c) => {
   const key = c.req.param('key')
   if (!/^[a-f0-9]{64}\.(jpeg|webp|png)$/.test(key)) return c.notFound()
   const url = '/api/media/' + key
+  const start = Date.now()
   const token = c.req.query('invite')
-  if (token) {
+  if (token !== undefined) {
     const allowed = await c.env.DB.prepare(
       `
  SELECT 1 FROM feasts f WHERE f.token=?1
  AND json_extract(f.data,'$.status')='open'
  AND julianday(json_extract(f.data,'$.deadline'))>julianday('now')
- AND (json_extract(f.data,'$.cover')=?2 OR EXISTS (
+ AND (?2 IN (json_extract(f.data,'$.cover'), json_extract(f.data,'$.versions.thumb'), json_extract(f.data,'$.versions.standard')) OR EXISTS (
  SELECT 1 FROM json_each(f.data,'$.recipeIds') ids JOIN recipes r ON r.id=ids.value
- WHERE json_extract(r.data,'$.photos[0].url')=?2))`,
+ WHERE ?2 IN (json_extract(r.data,'$.photos[0].url'), json_extract(r.data,'$.photos[0].versions.thumb'), json_extract(r.data,'$.photos[0].versions.standard'))))`,
     )
       .bind(token, url)
       .first()
@@ -142,16 +161,46 @@ app.get('/media/:key', async (c) => {
   } else if (!(await admin(c))) {
     const visible = await c.env.DB.prepare(
       `SELECT 1 FROM kitchen WHERE json_extract(profile,'$.avatar')=?1
- UNION ALL SELECT 1 FROM recipes WHERE json_type(data,'$.published')='true' AND json_extract(data,'$.photos[0].url')=?1 LIMIT 1`,
+ UNION ALL SELECT 1 FROM recipes WHERE json_type(data,'$.published')='true' AND ?1 IN (json_extract(data,'$.photos[0].url'), json_extract(data,'$.photos[0].versions.thumb'), json_extract(data,'$.photos[0].versions.standard')) LIMIT 1`,
     )
       .bind(url)
       .first()
     if (!visible) return c.notFound()
   }
-  const photo = await c.env.PHOTOS.get(key)
-  if (!photo) return c.notFound()
-  c.header('Content-Type', photo.httpMetadata?.contentType ?? 'application/octet-stream')
-  return c.body(photo.body)
+  // Never consult validators or cache until this request has passed the current ACL.
+  const auth = Date.now() - start
+  const tag = '"' + key + '"'
+  c.header('ETag', tag)
+  c.header('Cache-Control', 'private, no-cache, must-revalidate')
+  if (
+    c.req
+      .header('If-None-Match')
+      ?.split(',')
+      .some((v) => v.trim().replace(/^W\//, '') === tag)
+  )
+    return c.body(null, 304)
+  // Synthetic cache keys cannot match a real media route. Only cache immutable bytes.
+  const internal = new Request(new URL('/api/_blob/' + key, c.req.url))
+  const cache = caches.default
+  const hit = await cache.match(internal).catch(() => undefined)
+  const read = Date.now()
+  const photo = hit ? null : await c.env.PHOTOS.get(key)
+  if (!hit && !photo) return c.notFound()
+  const r2 = Date.now() - read
+  const mime =
+    hit?.headers.get('Content-Type') ??
+    photo?.httpMetadata?.contentType ??
+    'application/octet-stream'
+  const body =
+    hit ??
+    new Response(photo!.body, {
+      headers: { 'Content-Type': mime, 'Cache-Control': 'public,max-age=86400' },
+    })
+  if (!hit) c.executionCtx.waitUntil(cache.put(internal, body.clone()).catch(() => {}))
+  c.header('Server-Timing', 'acl;dur=' + auth + ', ' + (hit ? 'hit' : 'r2;dur=' + r2))
+  c.header('Content-Type', mime)
+  console.log({ event: 'media', authMs: auth, hit: Boolean(hit), r2Ms: r2 })
+  return c.body(body.body!)
 })
 async function visitorKey(db: D1Database, token: string, cookie: string) {
   const feast = await db
@@ -184,12 +233,16 @@ app.get('/invite/:token', async (c) => {
   setCookie(c, 'ht_guest', cookie, options(c, 90 * 86400))
   const image = (url: string) =>
     url.startsWith('/api/media/') ? url + '?invite=' + encodeURIComponent(token) : url
+  const variants = (v: Recipe['photos'][number]['versions']) =>
+    v && { ...v, thumb: image(v.thumb), standard: image(v.standard) }
   const recipes = items.map(({ id, name, category, intro, photos }) => ({
     id,
     name,
     category,
     intro,
-    photos: photos.slice(0, 1).map((p) => ({ url: image(p.url), position: p.position })),
+    photos: photos
+      .slice(0, 1)
+      .map((p) => ({ url: image(p.url), versions: variants(p.versions), position: p.position })),
   }))
   const guests = mine
     ? {
@@ -207,7 +260,7 @@ app.get('/invite/:token', async (c) => {
     recipes,
     guests,
     categories: [...new Set(recipes.map((r) => r.category))],
-    feasts: [{ ...f, cover: image(f.cover), finalMenu: {} }],
+    feasts: [{ ...f, cover: image(f.cover), versions: variants(f.versions), finalMenu: {} }],
   })
 })
 app.post('/invite/:token/orders', async (c) => {

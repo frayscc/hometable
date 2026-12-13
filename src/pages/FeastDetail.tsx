@@ -86,7 +86,7 @@ export default function FeastDetail() {
         </div>
       </div>
       <section className="feast-detail-hero">
-        <FoodImage src={f.cover} alt={f.name} />
+        <FoodImage priority large versions={f.versions} src={f.cover} alt={f.name} />
         <div>
           <span className={`status ${inviteStatus(f) === 'valid' ? '' : 'quiet'}`}>
             {inviteStatus(f) === 'valid'
@@ -149,7 +149,11 @@ export default function FeastDetail() {
                   const r = recipes.find((r) => r.id === rid)
                   return (
                     <Link key={rid} to={`/recipes/${rid}`}>
-                      <FoodImage src={r?.photos[0]?.url} alt={r?.name || '已移除的菜谱'} />
+                      <FoodImage
+                        versions={r?.photos[0]?.versions}
+                        src={r?.photos[0]?.url}
+                        alt={r?.name || '已移除的菜谱'}
+                      />
                       <span>{r?.name || '已移除的菜谱'}</span>
                     </Link>
                   )
@@ -178,7 +182,7 @@ export default function FeastDetail() {
           <div className="summary-list">
             {votes.map(({ r, people }) => (
               <div key={r.id}>
-                <FoodImage src={r.photos[0]?.url} alt={r.name} />
+                <FoodImage versions={r.photos[0]?.versions} src={r.photos[0]?.url} alt={r.name} />
                 <div>
                   <Link to={`/recipes/${r.id}`}>
                     <h3>{r.name}</h3>
@@ -237,7 +241,7 @@ export default function FeastDetail() {
               .filter((r) => f.finalMenu[r.id])
               .map((r) => (
                 <div key={r.id}>
-                  <FoodImage src={r.photos[0]?.url} alt={r.name} />
+                  <FoodImage versions={r.photos[0]?.versions} src={r.photos[0]?.url} alt={r.name} />
                   <div>
                     <Link to={`/recipes/${r.id}`}>
                       <h3>

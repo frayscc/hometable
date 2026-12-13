@@ -1,7 +1,7 @@
 import { passkey, describeAuthError } from '../data/passkeys'
 import { useState } from 'react'
 import { backup, connected, request } from '../data/api'
-import { restoreKitchen, useStore } from '../data/repository'
+import { repository, restoreKitchen, useStore } from '../data/repository'
 import { useToast } from './toast-context'
 
 export function KitchenData() {
@@ -55,6 +55,18 @@ export function KitchenData() {
         </button>
         {connected && (
           <>
+            <button
+              className="btn"
+              disabled={busy}
+              onClick={() =>
+                perform(async () => {
+                  const count = await repository.optimize()
+                  toast(count ? '已优化 ' + count + ' 张照片' : '没有待优化的照片')
+                })
+              }
+            >
+              优化旧照片
+            </button>
             <label className="btn">
               导入备份
               <input

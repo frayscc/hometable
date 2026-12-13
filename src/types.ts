@@ -3,7 +3,14 @@ export interface Framing {
   y: number
   zoom: number
 }
+export interface Versions {
+  thumb: string
+  standard: string
+  width: number
+  plate: boolean
+}
 export interface Photo {
+  versions?: Versions
   source?: string
   framing?: Framing
   id: string
@@ -32,6 +39,7 @@ export interface Feast {
   welcome: string
   date: string
   deadline: string
+  versions?: Versions
   cover: string
   recipeIds: string[]
   max: number
@@ -64,6 +72,7 @@ export interface Store {
   categories: string[]
   tags: string[]
   avatar?: string
+  kitchenName?: string
   host: string
   guests: Record<string, GuestState>
 }

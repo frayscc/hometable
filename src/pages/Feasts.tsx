@@ -38,7 +38,7 @@ export default function Feasts() {
         {filtered.map((f) => (
           <Link className="feast-card" key={f.id} to={`/feasts/${f.id}`}>
             <div className="feast-card-image">
-              <FoodImage src={f.cover} alt={f.name} />
+              <FoodImage versions={f.versions} src={f.cover} alt={f.name} />
               <span className={`status ${inviteStatus(f) === 'valid' ? '' : 'quiet'}`}>
                 {inviteStatus(f) === 'valid'
                   ? '开放点菜中'

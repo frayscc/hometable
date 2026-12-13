@@ -10,7 +10,7 @@ export default defineConfig({
   use: { baseURL, actionTimeout: 6500 },
   webServer: {
     cwd: process.cwd(),
-    command: `wrangler d1 migrations apply hometable --local --persist-to ${dir} && wrangler dev --local --ip 127.0.0.1 --port 8791 --persist-to ${dir} --show-interactive-dev-session=false --log-level error`,
+    command: `wrangler d1 migrations apply hometable --config wrangler.local.jsonc --local --persist-to ${dir} && wrangler dev --config wrangler.local.jsonc --local --ip 127.0.0.1 --port 8791 --persist-to ${dir} --show-interactive-dev-session=false --log-level error`,
     url: baseURL,
     reuseExistingServer: false,
   },

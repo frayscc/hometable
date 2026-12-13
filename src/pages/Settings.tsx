@@ -9,6 +9,7 @@ import { useToast } from '../components/toast-context'
 export default function Settings() {
   const store = useStore()
   const [saving, setSaving] = useState(false)
+  const [name, setName] = useState(store.kitchenName ?? '')
   const [host, setHost] = useState(store.host)
   const [cat, setCat] = useState('')
   const [tag, setTag] = useState('')
@@ -86,6 +87,15 @@ export default function Settings() {
             。
           </p>
           <label>
+            厨房名称
+            <input
+              maxLength={30}
+              placeholder="家常菜单"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+          </label>
+          <label>
             主人昵称
             <input value={host} maxLength={20} onChange={(e) => setHost(e.target.value)} />
           </label>
@@ -98,14 +108,15 @@ export default function Settings() {
               }
               if (
                 !(await update((s) => {
+                  s.kitchenName = name.trim() || undefined
                   s.host = host.trim()
                 }))
               )
                 return
-              toast('昵称已保存')
+              toast('资料已保存')
             }}
           >
-            保存昵称
+            保存资料
           </button>
         </section>
         <section className="settings-section">

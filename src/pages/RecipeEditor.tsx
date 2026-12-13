@@ -182,7 +182,12 @@ export default function RecipeEditor() {
                     className="photo-preview-button"
                     onClick={() => setPreview(p.source ?? p.url)}
                   >
-                    <FoodImage src={p.url} alt={`成品照片 ${i + 1}`} position={p.position} />
+                    <FoodImage
+                      versions={p.versions}
+                      src={p.url}
+                      alt={`成品照片 ${i + 1}`}
+                      position={p.position}
+                    />
                   </button>
                   <span className="photo-badge">{i === 0 ? '封面' : i + 1}</span>
                   <div className="photo-tools">

@@ -1,9 +1,20 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Page, type Locator } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { createSeed } from '../src/data/seed'
 const password = readFileSync('.dev.vars', 'utf8')
   .match(/^ADMIN_PASSWORD=(.+)$/m)![1]
   .trim()
+// Width descriptors adjust HTMLImageElement.naturalWidth for display density.
+async function pixelWidth(locator: Locator) {
+  await locator.waitFor()
+  return locator.evaluate(async (img: HTMLImageElement) => {
+    await img.decode()
+    const original = new Image()
+    original.src = img.currentSrc
+    await original.decode()
+    return original.naturalWidth
+  })
+}
 async function credentials({ session, authenticatorId }: Awaited<ReturnType<typeof device>>) {
   return (await session.send('WebAuthn.getCredentials', { authenticatorId })).credentials
 }
@@ -71,7 +82,8 @@ test('独立会话：登录、上传、家宴、同名访客、汇总、关闭�
   await expect(img).toHaveAttribute('src', /^\/api\/media\//)
   const url = (await img.getAttribute('src'))!
   await p.reload()
-  await expect(img).toHaveJSProperty('naturalWidth', 700)
+  expect(await pixelWidth(img)).toBe(700)
+  await expect(img).not.toHaveClass(/plate/)
   await p.goto('/feasts/new')
   await p.getByPlaceholder('比如：周六，来家里吃饭').fill('周末见')
   await p.locator('.dish-picker button').first().click()
@@ -89,7 +101,10 @@ test('独立会话：登录、上传、家宴、同名访客、汇总、关闭�
     expect(data).not.toContain('朋友0的备注')
     await g.getByLabel('你的昵称').fill('小林')
     await g.getByText('开始点菜').click()
-    await expect(g.locator('.guest-dish-photo img')).toHaveJSProperty('naturalWidth', 700)
+    const guestImage = g.locator('.guest-dish-photo img').first()
+    await expect(guestImage).toHaveAttribute('srcset', /invite=.*320w, .*invite=.*700w/)
+    // Chromium can reuse the 700px feast cover it just decoded.
+    expect([320, 700]).toContain(await pixelWidth(guestImage))
     await g.getByLabel('选择试菜', { exact: true }).click()
     await g.reload()
     await expect(g.locator('.selected-count')).toHaveText('1')
@@ -115,6 +130,8 @@ test('独立会话：登录、上传、家宴、同名访客、汇总、关闭�
   await p.getByRole('button', { name: '确认', exact: true }).click()
   const address = p.getByRole('textbox', { name: '邀请链接', exact: true })
   await expect(address).not.toHaveValue(link)
+  const expiredPhoto = url + '?invite=' + link.split('/').pop()
+  expect((await guests[0].request.get(expiredPhoto)).status()).toBe(404)
   const newInvite = await address.inputValue()
   await guests[0].goto(link)
   await expect(guests[0].getByText('这封邀请，暂时找不到了。')).toBeVisible()
@@ -225,7 +242,7 @@ test('透明照片通过 R2 保存，重新取景后保留透明边角', async (
   await page.getByRole('button', { name: '放大', exact: true }).click()
   await page.getByText('保存取景', { exact: true }).click()
   await page.getByRole('button', { name: '保存手记', exact: true }).click()
-  await expect(img).toHaveJSProperty('naturalWidth', 580)
+  expect(await pixelWidth(img)).toBe(580)
   await page.reload()
   const alpha = await img.evaluate(async (im: HTMLImageElement) => {
     await im.decode()
@@ -256,6 +273,15 @@ test('公开菜单仅展示选定菜品和头像，撤销后原地址不可访�
   await expect(page.locator('.detail-copy h1')).toBeVisible()
   const menu = await (await guest.request.get('/api/menu')).json()
   expect(menu.dishes).toHaveLength(1)
+  const thumb = menu.dishes[0].versions.thumb
+  const photo = await guest.request.get(thumb)
+  expect(photo.status()).toBe(200)
+  expect(photo.headers()['cache-control']).toContain('private')
+  const headers = { 'If-None-Match': photo.headers().etag }
+  expect((await guest.request.get(thumb, { headers })).status()).toBe(304)
+  const repeat = await guest.request.get(thumb)
+  console.log('media timings', photo.headers()['server-timing'], repeat.headers()['server-timing'])
+  expect(repeat.status()).toBe(200)
   expect(Object.keys(menu.dishes[0])).toEqual(expect.arrayContaining(['name', 'cover', 'intro']))
   expect(JSON.stringify(menu)).not.toMatch(
     /notes|ingredients|method|source|feasts|orders|不公开的调料/,
@@ -265,22 +291,81 @@ test('公开菜单仅展示选定菜品和头像，撤销后原地址不可访�
   for (const width of [1440, 390]) {
     await guest.setViewportSize({ width, height: 844 })
     await guest.goto('/')
-    await expect(guest.locator('.menu-dish img')).toHaveJSProperty('naturalWidth', 580)
+    expect(await pixelWidth(guest.locator('.menu-dish img'))).toBe(320)
     await guest.evaluate(() => document.fonts.ready)
     expect(await guest.evaluate(() => document.body.scrollWidth)).toBe(width)
     await guest.screenshot({ path: 'test-results/menu-' + width + '.png' })
     await guest.getByText('透明封面').click()
     await expect(guest.getByText('一碟家常滋味')).toBeVisible()
   }
+  let aborted = false
+  await guest.route('**' + thumb, async (route) => {
+    if (aborted) return route.continue()
+    aborted = true
+    await route.abort('connectionfailed')
+  })
+  await guest.goto('/')
+  await expect(guest.locator('.menu-dish img')).toHaveJSProperty('complete', true)
+  await expect
+    .poll(() => guest.locator('.menu-dish img').evaluate((i: HTMLImageElement) => i.naturalWidth))
+    .toBeGreaterThan(0)
+  expect(aborted).toBe(true)
   await page.goto(edit)
   await page.getByLabel('公开这道菜').uncheck()
   await page.getByRole('button', { name: '保存手记', exact: true }).click()
   await expect(page.locator('.detail-copy h1')).toBeVisible()
+  expect((await guest.request.get(thumb, { headers })).status()).toBe(404)
   expect((await guest.request.get(menu.dishes[0].cover)).status()).toBe(404)
   await page.goto('/settings')
   await page.getByText('移除头像').click()
   await expect(page.locator('.portrait-row img')).toHaveCount(0)
   expect((await guest.request.get(menu.avatar)).status()).toBe(404)
+  await guest.close()
+})
+
+test('旧照片批量补图且保留原图、取景与登录，家宴到期后拒绝缓存重验证', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  await login(page)
+  const headers = { Origin: baseURL! }
+  const kitchen = '/api/owner/kitchen'
+  const data = await (await page.request.get(kitchen)).json()
+  const dish = data.recipes.find((r: { name: string }) => r.name === '透明封面')
+  const photo = dish.photos[0]
+  delete photo.versions
+  const feast = {
+    ...data.feasts[0],
+    id: crypto.randomUUID(),
+    token: crypto.randomUUID(),
+    status: 'open',
+    deadline: new Date(Date.now() + 3600000).toISOString(),
+    recipeIds: [dish.id],
+  }
+  data.feasts.unshift(feast)
+  expect((await page.request.put(kitchen, { headers, data })).status()).toBe(200)
+  await page.reload()
+  await page.getByText('优化旧照片').click()
+  await expect(page.locator('.toast')).toContainText('已优化')
+  const saved = await (await page.request.get(kitchen)).json()
+  const after = saved.recipes.find((r: { id: string }) => r.id === dish.id).photos[0]
+  expect(after).toMatchObject(photo)
+  expect(after.versions.plate).toBe(true)
+  expect(saved.orders).toEqual(data.orders)
+  const guest = await browser.newPage()
+  const url = after.versions.thumb + '?invite=' + feast.token
+  const response = await guest.request.get(url)
+  expect(response.status()).toBe(200)
+  saved.feasts.find((f: { id: string }) => f.id === feast.id).deadline = new Date(
+    Date.now() - 60000,
+  ).toISOString()
+  expect((await page.request.put(kitchen, { headers, data: saved })).status()).toBe(200)
+  expect(
+    (
+      await guest.request.get(url, { headers: { 'If-None-Match': response.headers().etag } })
+    ).status(),
+  ).toBe(404)
   await guest.close()
 })
 

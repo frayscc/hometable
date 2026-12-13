@@ -96,7 +96,12 @@ export function authRoutes(app: Hono<Env, {}, '/api'>) {
     let binding: string
     if (purpose === 'first') {
       if (count) return c.json({ error: '初始化密码已失效，请使用通行密钥' }, 409)
-      if (!c.env.APP_ORIGIN && c.env.ADMIN_PASSWORD && c.env.ADMIN_PASSWORD.length >= 16) {
+      if (
+        c.env.LOCAL_DEV === '1' &&
+        !c.env.APP_ORIGIN &&
+        c.env.ADMIN_PASSWORD &&
+        c.env.ADMIN_PASSWORD.length >= 16
+      ) {
         await db
           .prepare(
             'INSERT OR IGNORE INTO bootstrap SELECT 1,?,unixepoch()+86400 WHERE NOT EXISTS(SELECT 1 FROM passkeys)',

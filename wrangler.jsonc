@@ -4,20 +4,24 @@
   "main": "worker/index.ts",
   "compatibility_date": "2026-06-01",
   "assets": {
-    "directory": "./dist",
+    "directory": "./.local/site",
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/api/*"],
   },
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "hometable",
-      "database_id": "00000000-0000-4000-8000-000000000001",
+      "database_name": "kitchen-data",
+      "database_id": "00000000-0000-0000-0000-000000000000",
     },
   ],
-  "r2_buckets": [{ "binding": "PHOTOS", "bucket_name": "hometable-photos" }],
-  "workers_dev": false,
+  "r2_buckets": [{ "binding": "PHOTOS", "bucket_name": "kitchen-images" }],
+  "workers_dev": true,
   "preview_urls": false,
-  "observability": { "enabled": false },
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true, "invocation_logs": false, "head_sampling_rate": 0.05 },
+    "traces": { "enabled": false },
+  },
   "dev": { "ip": "127.0.0.1", "port": 8787 },
 }

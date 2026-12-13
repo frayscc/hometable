@@ -1,24 +1,30 @@
-# HomeTable 本地字体
+# 标题字体
 
-`jiangang/` 为从本机已安装的「方正字迹-坚刚楷书 简繁」生成的私有 WOFF2 分包。原始 TTF 不复制到项目，不在运行时传给浏览器。生成目录已加入 .gitignore，不随源码提交。
+默认使用马善政毛笔楷书，附 [SIL OFL 1.1](OFL-MaShanZheng.txt)。仓库保存了来源 WOFF2 和可复现的 `open/` 分包。生产输出仅发布分包、CSS 与许可。CSS 中的 HomeTable Jiangang 是兼容原样式的字体族别名，不能据此判断实际字体。中文标题按 unicode-range 加载，font-display 为 swap。系统楷体、苹方和无衬线为后备。系统字体仍用于正文。
 
-生成步骤（仅在持有对应字体和所需授权的环境使用）：
+## 使用自己的网页字体
+
+先向字体权利方确认目标域名、使用范围、网页嵌入、格式转换及分包许可。个人安装、私有存储、转换或分包都不会自动授予这些权利。浏览器必须能下载已启用的分包，使用私有构建源不意味着上线的字体不可下载。
+
+在私有构建机上将获授权的 TTF 或 OTF 保存在仓库外。可由部署者自己的机密管理工具临时挂载此文件。不要将文件、签名下载链接或访问密钥提交到 Git。以下命令在项目根目录运行。
 
 ```sh
 python3 -m venv .venv-fonts
 .venv-fonts/bin/pip install -r scripts/requirements-fonts.txt
-.venv-fonts/bin/python scripts/prepare-jiangang.py
+.venv-fonts/bin/python scripts/prepare-jiangang.py --source "/private/path/your-font.ttf" --licensed-web-embedding --chunk-size 128
+HOMETABLE_WEBFONT=licensed npm run build
 ```
 
-默认源文件为 `~/Library/Fonts/FZZJ-JGKSJF.TTF`，也可传 `--source /path/to/font.ttf`。
+脚本生成 `.local/licensed-font/`，不复制原始字体。自定义构建需同时具备私有生成目录和显式开关，缺少文件时构建失败。清除开关再构建即恢复开源版。Cloudflare 托管构建没有本机文件，不会自动同步本机字库。若采用私有构建机，请在那里生成分包并上传候选版本，或在可信的私有流水线中先安全挂载字体再执行上述步骤。确认许可要求的版权声明也已包含在输出中。
 
-- `font.css`：互不重叠的 unicode-range；font-display: swap；文件名包含内容哈希。
-- `common-*.woff2`：常用界面标题、默认昵称和示例菜名字符。
-- `part-*.woff2`：剩余字形按256个一组，完整保留源字体字符覆盖范围；只加载当前文字涉及的组。
-- `manifest.json`：源文件哈希、大小、分包字符、大小与覆盖范围，用于验证及测量。
+检查 `.local/site/fonts/title.css` 和带内容哈希的 WOFF2 请求。在各设备检查标题、罕见菜名、标点与缺字回退。字体文件一致时仍可能有操作系统抗锯齿差异。不要用生产商业文件做公开 CI 样本。
 
-每个分包包含多个字形，因此会附带部分本页没用到的字，不是逐字下载。用户新输入的标题由浏览器自动匹配分包，无需重新生成；源字体未收录的字使用系统后备。移动端同样按需加载，浏览器缓存复用已下载包。未配置长效HTTP缓存头；生产接入时可对含哈希的WOFF2设置 immutable 缓存。
+## 重建默认分包
 
-当前只在本地原型中使用。文件转换与分包本身不改变方正字体的授权范围；发布网页前以实际取得的网页嵌入授权为准。
+安装上面的 Python 依赖，使用随仓库提供的源文件执行以下命令。仅开源目录可进入 Git。
 
-`ma-shan-zheng.woff2` 为之前字体对比页使用的开源字体，见对应 OFL 文件；正式页面现使用坚刚楷书。
+```sh
+.venv-fonts/bin/python scripts/prepare-jiangang.py --source public/fonts/ma-shan-zheng.woff2 --open-font --chunk-size 128
+npm run build
+npm test
+```

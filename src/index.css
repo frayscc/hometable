@@ -1,4 +1,5 @@
-@import 'tailwindcss';
+@import 'tailwindcss' source(none);
+@source "./**/*.{ts,tsx}";
 :root {
   --bg: #faf9f5;
   --dish-ratio: 4 / 3;
@@ -13,7 +14,7 @@
   --olive-dark: #364c32;
   --seal:#ac412e; --clay: #b68b70;
   --line: #e5e0d6;
-  --serif: 'HomeTable Jiangang', 'Kaiti SC', cursive;
+  --serif: 'HomeTable Jiangang', 'Kaiti SC', 'KaiTi', 'PingFang SC', sans-serif;
   font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
   color: var(--ink);
   background: var(--bg);

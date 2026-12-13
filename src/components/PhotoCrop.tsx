@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react'
 import { Minus, Plus, RotateCcw, Move } from 'lucide-react'
 import type { Photo, Framing } from '../types'
-import { cropRect, renderCrop, isPlate } from '../data/images'
+import { transparent } from '../data/transparency'
+import { cropRect, renderCrop } from '../data/images'
 import { Modal } from './ui'
 
 const centered = { x: 0.5, y: 0.5, zoom: 1 }
@@ -26,7 +27,7 @@ export function PhotoCrop({
   const [frame, setFrame] = useState<Framing>(
     photo.framing ?? { ...centered, y: parseFloat(photo.position?.split(' ')[1] || '50') / 100 },
   )
-  const plate = isPlate(photo.source ?? photo.url)
+  const [plate, setPlate] = useState(photo.versions?.plate ?? false)
   const ratio = size.w && size.h ? (size.w * 3) / (size.h * 4) : 1
   const minimum = plate ? Math.min(ratio, 1 / ratio) : 1
   const limitZoom = (n: number) => Math.min(4, Math.max(minimum, n))
@@ -91,8 +92,10 @@ export function PhotoCrop({
             onLoad={({ currentTarget: i }) => {
               const w = i.naturalWidth,
                 h = i.naturalHeight
+              const hasAlpha = transparent(i)
+              setPlate(hasAlpha)
               setSize({ w, h })
-              if (plate && !photo.framing)
+              if (hasAlpha && !photo.framing)
                 setFrame({ ...centered, zoom: Math.min((w * 3) / (h * 4), (h * 4) / (w * 3)) })
             }}
             onError={() => setFailed(true)}

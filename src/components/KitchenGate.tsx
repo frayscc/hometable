@@ -4,6 +4,7 @@ import { useState, useEffect, type ReactNode } from 'react'
 import { useLocation } from 'react-router-dom'
 import { connected, ApiError, request } from '../data/api'
 import { loadKitchen, refreshOrders, refreshInvite } from '../data/repository'
+import type { Menu } from '../data/menu'
 import MenuPage from '../pages/MenuPage'
 import { Brand } from './Layout'
 
@@ -21,6 +22,8 @@ export function KitchenGate({ children }: { children: ReactNode }) {
 
 function Access({ token, children }: { token: string; children: ReactNode }) {
   const { pathname } = useLocation()
+  const [initial, setInitial] = useState<Menu>()
+  const [home] = useState(pathname === '/')
   const [phase, setPhase] = useState<'loading' | 'ready' | 'login' | 'error'>('loading')
   const [password, setPassword] = useState('')
   const [first, setFirst] = useState<boolean>()
@@ -35,34 +38,45 @@ function Access({ token, children }: { token: string; children: ReactNode }) {
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     let live = true
-    loadKitchen(token)
-      .then(() => {
-        if (live) setPhase('ready')
+    loadKitchen(token, home)
+      .then((menu) => {
+        if (live) {
+          setInitial(menu)
+          setPhase(menu ? 'login' : 'ready')
+        }
       })
       .catch((e) => {
+        if (live && e instanceof ApiError && e.status !== 401) setError(e.message)
         if (live) setPhase(e instanceof ApiError && e.status === 401 ? 'login' : 'error')
       })
     return () => {
       live = false
     }
-  }, [token, attempt])
+  }, [token, attempt, home])
   useEffect(() => {
     if (phase !== 'ready') return
+    let pending = false
     const refresh = () => {
-      if (!document.hidden)
-        void (token ? refreshInvite(token) : refreshOrders()).catch((e) => {
-          if (e instanceof ApiError && e.status === 401) setPhase('login')
-        })
+      if (!document.hidden && !pending) {
+        pending = true
+        void (token ? refreshInvite(token) : refreshOrders())
+          .catch((e) => {
+            if (e instanceof ApiError && e.status === 401) setPhase('login')
+          })
+          .finally(() => {
+            pending = false
+          })
+      }
     }
     const interval = setInterval(refresh, 10000)
-    window.addEventListener('focus', refresh)
+    document.addEventListener('visibilitychange', refresh)
     return () => {
       clearInterval(interval)
-      window.removeEventListener('focus', refresh)
+      document.removeEventListener('visibilitychange', refresh)
     }
   }, [token, phase])
   if (phase === 'ready') return children
-  if (phase === 'login' && pathname === '/') return <MenuPage />
+  if (phase === 'login' && pathname === '/') return <MenuPage initial={initial} />
   const retry = () => {
     setPhase('loading')
     setAttempt((a) => a + 1)
@@ -116,7 +130,7 @@ function Access({ token, children }: { token: string; children: ReactNode }) {
           </form>
         ) : phase === 'error' ? (
           <button className="btn" onClick={retry}>
-            连接失败，点击重试
+            {error || '连接失败'}，点击重试
           </button>
         ) : (
           <p>正在打开…</p>
