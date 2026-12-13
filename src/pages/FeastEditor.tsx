@@ -42,7 +42,7 @@ export default function FeastEditor() {
   const nav = useNavigate()
   const toast = useToast()
   function field<K extends keyof Feast>(k: K, v: Feast[K]) {
-    setD({ ...d, [k]: v })
+    setD((prev) => ({ ...prev, [k]: v }))
   }
   async function save(e: FormEvent) {
     e.preventDefault()
@@ -50,7 +50,9 @@ export default function FeastEditor() {
       setError('给这场相聚起个名字吧。')
       return
     }
-    if (!d.deadline || new Date(d.deadline).getTime() <= Date.now()) {
+    const initialDeadline = existing ? localDateTime(existing.deadline) : ''
+    const deadlineChanged = !existing || d.deadline !== initialDeadline
+    if (!d.deadline || (deadlineChanged && new Date(d.deadline).getTime() <= Date.now())) {
       setError('请选择未来的点菜截止时间。')
       return
     }
@@ -60,10 +62,14 @@ export default function FeastEditor() {
     }
     setBusy(true)
     try {
+      const nextStatus =
+        existing && existing.status === 'ended' && new Date(d.deadline).getTime() > Date.now()
+          ? 'open'
+          : d.status
       await repository.update((s) => {
         const index = s.feasts.findIndex((f) => f.id === id)
-        if (index >= 0) s.feasts[index] = { ...d, name: d.name.trim() }
-        else s.feasts.unshift({ ...d, name: d.name.trim() })
+        if (index >= 0) s.feasts[index] = { ...d, name: d.name.trim(), status: nextStatus }
+        else s.feasts.unshift({ ...d, name: d.name.trim(), status: nextStatus })
       })
       toast(existing ? '家宴已更新' : '邀请函准备好了。')
       nav(`/feasts/${d.id}?share=1`)
@@ -73,6 +79,7 @@ export default function FeastEditor() {
       setBusy(false)
     }
   }
+  const query = q.trim().toLowerCase()
   if (id && !existing) return <Empty text="找不到这场家宴" />
   return (
     <form onSubmit={save}>
@@ -235,7 +242,7 @@ export default function FeastEditor() {
           .filter(
             (r) =>
               (cat === '全部' || r.category === cat) &&
-              r.name.includes(q) &&
+              (!query || [r.name, r.category].some((t) => t.toLowerCase().includes(query))) &&
               (!only || d.recipeIds.includes(r.id)),
           )
           .map((r) => (
@@ -244,12 +251,12 @@ export default function FeastEditor() {
               key={r.id}
               className={d.recipeIds.includes(r.id) ? 'selected' : ''}
               onClick={() =>
-                field(
-                  'recipeIds',
-                  d.recipeIds.includes(r.id)
-                    ? d.recipeIds.filter((x) => x !== r.id)
-                    : [...d.recipeIds, r.id],
-                )
+                setD((prev) => ({
+                  ...prev,
+                  recipeIds: prev.recipeIds.includes(r.id)
+                    ? prev.recipeIds.filter((x) => x !== r.id)
+                    : [...prev.recipeIds, r.id],
+                }))
               }
             >
               <FoodImage versions={r.photos[0]?.versions} src={r.photos[0]?.url} alt={r.name} />

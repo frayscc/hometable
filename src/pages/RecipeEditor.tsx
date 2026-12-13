@@ -76,17 +76,21 @@ export default function RecipeEditor() {
     }
   }
   function finishCrop(result?: Photo) {
-    if (result)
-      field(
-        'photos',
-        draft.photos.map((p) => (p.id === result.id ? result : p)),
-      )
-    else if (crop.isNew)
-      field(
-        'photos',
-        draft.photos.filter((p) => p.id !== crop.id),
-      )
-    setPending(pending.slice(1))
+    if (result) {
+      setDraft((prev) => ({
+        ...prev,
+        photos: prev.photos.map((p) => (p.id === result.id ? result : p)),
+      }))
+      setDirty(true)
+    } else if (crop?.isNew) {
+      const removeId = crop.id
+      setDraft((prev) => ({
+        ...prev,
+        photos: prev.photos.filter((p) => p.id !== removeId),
+      }))
+      setDirty(true)
+    }
+    setPending((prev) => prev.slice(1))
   }
   async function save(e: FormEvent) {
     e.preventDefault()
@@ -171,10 +175,13 @@ export default function RecipeEditor() {
                   onDragStart={() => (drag.current = i)}
                   onDragOver={(e) => e.preventDefault()}
                   onDrop={() => {
-                    const next = [...draft.photos]
-                    const [m] = next.splice(drag.current, 1)
-                    next.splice(i, 0, m)
-                    field('photos', next)
+                    setDraft((prev) => {
+                      const next = [...prev.photos]
+                      const [m] = next.splice(drag.current, 1)
+                      if (m) next.splice(i, 0, m)
+                      return { ...prev, photos: next }
+                    })
+                    setDirty(true)
                   }}
                 >
                   <button
@@ -194,9 +201,13 @@ export default function RecipeEditor() {
                     <button
                       type="button"
                       aria-label="设为封面"
-                      onClick={() =>
-                        field('photos', [p, ...draft.photos.filter((x) => x.id !== p.id)])
-                      }
+                      onClick={() => {
+                        setDraft((prev) => ({
+                          ...prev,
+                          photos: [p, ...prev.photos.filter((x) => x.id !== p.id)],
+                        }))
+                        setDirty(true)
+                      }}
                     >
                       <Star size={15} />
                     </button>
@@ -210,12 +221,13 @@ export default function RecipeEditor() {
                     <button
                       type="button"
                       aria-label="删除照片"
-                      onClick={() =>
-                        field(
-                          'photos',
-                          draft.photos.filter((x) => x.id !== p.id),
-                        )
-                      }
+                      onClick={() => {
+                        setDraft((prev) => ({
+                          ...prev,
+                          photos: prev.photos.filter((x) => x.id !== p.id),
+                        }))
+                        setDirty(true)
+                      }}
                     >
                       <X size={15} />
                     </button>
@@ -287,12 +299,14 @@ export default function RecipeEditor() {
               <button
                 className="text-link"
                 type="button"
-                onClick={() =>
-                  field(
-                    'method',
-                    draft.method + `\n${draft.method.split('\n').filter(Boolean).length + 1}. `,
-                  )
-                }
+                onClick={() => {
+                  setDraft((prev) => ({
+                    ...prev,
+                    method:
+                      prev.method + `\n${prev.method.split('\n').filter(Boolean).length + 1}. `,
+                  }))
+                  setDirty(true)
+                }}
               >
                 <Plus size={14} />
                 加一步

@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import QRCode from 'qrcode'
 import { useStore, repository, formatDate, inviteStatus, uid } from '../data/repository'
+import type { Feast } from '../types'
 import { FoodImage, Modal, Empty } from '../components/ui'
 import { useToast } from '../components/toast-context'
 export default function FeastDetail() {
@@ -51,13 +52,28 @@ export default function FeastDetail() {
     }))
     .filter((x) => x.people.length)
     .sort((a, b) => b.people.length - a.people.length)
-  const update = async (fn: (draft: NonNullable<typeof f>) => void) => {
+  const finalDishes = recipes.filter((r) => f.finalMenu[r.id])
+  const patch = async (
+    changes: Partial<Pick<Feast, 'finalMenu' | 'status' | 'deadline' | 'token'>>,
+  ) => {
     try {
-      await repository.update((s) => fn(s.feasts.find((x) => x.id === id)!))
+      await repository.patchFeast(f.id, changes)
       return true
     } catch (e) {
       toast(e instanceof Error ? e.message : '保存失败')
       return false
+    }
+  }
+  async function copyFinalMenu() {
+    if (!finalDishes.length) return
+    const lines = [f!.name, ...finalDishes.map((r) => `${r.name} × ${f!.finalMenu[r.id]} 份`)].join(
+      '\n',
+    )
+    try {
+      await navigator.clipboard.writeText(lines)
+      toast('最终菜单已复制到剪贴板。')
+    } catch {
+      toast('复制失败，请手动查看本页菜单。')
     }
   }
   async function copy() {
@@ -194,12 +210,12 @@ export default function FeastDetail() {
                 </strong>
                 <button
                   className={`btn ${f.finalMenu[r.id] ? 'active' : ''}`}
-                  onClick={() =>
-                    update((d) => {
-                      if (d.finalMenu[r.id]) delete d.finalMenu[r.id]
-                      else d.finalMenu[r.id] = 1
-                    })
-                  }
+                  onClick={() => {
+                    const nextMenu = { ...f.finalMenu }
+                    if (nextMenu[r.id]) delete nextMenu[r.id]
+                    else nextMenu[r.id] = 1
+                    void patch({ finalMenu: nextMenu })
+                  }}
                 >
                   {f.finalMenu[r.id] ? (
                     <>
@@ -224,67 +240,62 @@ export default function FeastDetail() {
           <div className="section-heading">
             <div>
               <h2>这一桌，我来准备</h2>
-              <p>根据朋友的喜好，决定最终做什么。</p>
+              <p>根据朋友的喜好决定最终做什么 · 已自动保存，随时可调整</p>
             </div>
             <button
-              className="btn primary"
-              onClick={() => {
-                toast('最终菜单已保存，可在本页随时查看。')
-              }}
+              className="btn"
+              disabled={!finalDishes.length}
+              onClick={() => void copyFinalMenu()}
             >
-              <Check size={16} />
-              确认最终菜单
+              <Copy size={16} />
+              复制最终菜单
             </button>
           </div>
           <div className="summary-list">
-            {recipes
-              .filter((r) => f.finalMenu[r.id])
-              .map((r) => (
-                <div key={r.id}>
-                  <FoodImage versions={r.photos[0]?.versions} src={r.photos[0]?.url} alt={r.name} />
-                  <div>
-                    <Link to={`/recipes/${r.id}`}>
-                      <h3>
-                        {r.name} <ArrowUpRight size={14} />
-                      </h3>
-                    </Link>
-                    <p>{r.category} · 查看做法</p>
-                  </div>
-                  <div className="quantity">
-                    <button
-                      aria-label={`减少${r.name}份数`}
-                      onClick={() =>
-                        update((d) => {
-                          if (d.finalMenu[r.id] > 1) d.finalMenu[r.id]--
-                        })
-                      }
-                    >
-                      <Minus size={14} />
-                    </button>
-                    <span>{f.finalMenu[r.id]} 份</span>
-                    <button
-                      aria-label={`增加${r.name}份数`}
-                      onClick={() =>
-                        update((d) => {
-                          d.finalMenu[r.id]++
-                        })
-                      }
-                    >
-                      <Plus size={14} />
-                    </button>
-                  </div>
+            {finalDishes.map((r) => (
+              <div key={r.id}>
+                <FoodImage versions={r.photos[0]?.versions} src={r.photos[0]?.url} alt={r.name} />
+                <div>
+                  <Link to={`/recipes/${r.id}`}>
+                    <h3>
+                      {r.name} <ArrowUpRight size={14} />
+                    </h3>
+                  </Link>
+                  <p>{r.category} · 查看做法</p>
+                </div>
+                <div className="quantity">
                   <button
-                    className="text-link muted"
+                    aria-label={`减少${r.name}份数`}
+                    onClick={() => {
+                      if (f.finalMenu[r.id] > 1) {
+                        void patch({ finalMenu: { ...f.finalMenu, [r.id]: f.finalMenu[r.id] - 1 } })
+                      }
+                    }}
+                  >
+                    <Minus size={14} />
+                  </button>
+                  <span>{f.finalMenu[r.id]} 份</span>
+                  <button
+                    aria-label={`增加${r.name}份数`}
                     onClick={() =>
-                      update((d) => {
-                        delete d.finalMenu[r.id]
-                      })
+                      void patch({ finalMenu: { ...f.finalMenu, [r.id]: f.finalMenu[r.id] + 1 } })
                     }
                   >
-                    移除
+                    <Plus size={14} />
                   </button>
                 </div>
-              ))}
+                <button
+                  className="text-link muted"
+                  onClick={() => {
+                    const nextMenu = { ...f.finalMenu }
+                    delete nextMenu[r.id]
+                    void patch({ finalMenu: nextMenu })
+                  }}
+                >
+                  移除
+                </button>
+              </div>
+            ))}
           </div>
           <details className="add-final">
             <summary>＋ 从菜谱库再加一道</summary>
@@ -295,11 +306,7 @@ export default function FeastDetail() {
                   <button
                     className="btn"
                     key={r.id}
-                    onClick={() =>
-                      update((d) => {
-                        d.finalMenu[r.id] = 1
-                      })
-                    }
+                    onClick={() => void patch({ finalMenu: { ...f.finalMenu, [r.id]: 1 } })}
                   >
                     {r.name} <Plus size={14} />
                   </button>
@@ -341,14 +348,16 @@ export default function FeastDetail() {
                 <button
                   key={n}
                   onClick={async () => {
+                    const base = Math.max(Date.parse(f.deadline) || 0, Date.now())
+                    const deadline = new Date(base + n * 86400000).toISOString()
                     if (
-                      !(await update((d) => {
-                        d.deadline = new Date(Date.now() + n * 86400000).toISOString()
-                        if (d.status === 'ended') d.status = 'open'
+                      !(await patch({
+                        deadline,
+                        ...(f.status === 'ended' ? { status: 'open' } : {}),
                       }))
                     )
                       return
-                    toast(`有效期已更新为 ${n} 天`)
+                    toast(`有效期已延长 ${n} 天`)
                   }}
                 >
                   延长 {n} 天
@@ -371,8 +380,9 @@ export default function FeastDetail() {
                   return
                 }
                 if (
-                  !(await update((d) => {
-                    d.deadline = new Date(extend).toISOString()
+                  !(await patch({
+                    deadline: new Date(extend).toISOString(),
+                    ...(f.status === 'ended' ? { status: 'open' } : {}),
                   }))
                 )
                   return
@@ -417,10 +427,11 @@ export default function FeastDetail() {
               className="btn primary"
               onClick={async () => {
                 if (
-                  !(await update((d) => {
-                    if (confirm === 'regenerate') d.token = uid()
-                    else d.status = d.status === 'closed' ? 'open' : 'closed'
-                  }))
+                  !(await patch(
+                    confirm === 'regenerate'
+                      ? { token: uid() }
+                      : { status: f.status === 'closed' ? 'open' : 'closed' },
+                  ))
                 )
                   return
                 setConfirm('')

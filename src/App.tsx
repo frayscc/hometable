@@ -1,5 +1,5 @@
 import { KitchenGate } from './components/KitchenGate'
-import { BrowserRouter, Routes, Route, Link, useLocation } from 'react-router-dom'
+import { BrowserRouter, Routes, Route, Link, useLocation, useParams } from 'react-router-dom'
 import { lazy, Suspense, useEffect } from 'react'
 import { Layout } from './components/Layout'
 import { ToastProvider, Empty } from './components/ui'
@@ -19,6 +19,14 @@ function ScrollReset() {
   }, [pathname])
   return null
 }
+function KeyedRecipeEditor() {
+  const { id } = useParams()
+  return <RecipeEditor key={id || 'new'} />
+}
+function KeyedFeastEditor() {
+  const { id } = useParams()
+  return <FeastEditor key={id || 'new'} />
+}
 export default function App() {
   return (
     <BrowserRouter>
@@ -30,13 +38,13 @@ export default function App() {
               <Route element={<Layout />}>
                 <Route index element={<Home />} />
                 <Route path="recipes" element={<Recipes />} />
-                <Route path="recipes/new" element={<RecipeEditor key="new" />} />
+                <Route path="recipes/new" element={<KeyedRecipeEditor />} />
                 <Route path="recipes/:id" element={<RecipeDetail />} />
-                <Route path="recipes/:id/edit" element={<RecipeEditor />} />
+                <Route path="recipes/:id/edit" element={<KeyedRecipeEditor />} />
                 <Route path="feasts" element={<Feasts />} />
-                <Route path="feasts/new" element={<FeastEditor key="new" />} />
+                <Route path="feasts/new" element={<KeyedFeastEditor />} />
                 <Route path="feasts/:id" element={<FeastDetail />} />
-                <Route path="feasts/:id/edit" element={<FeastEditor />} />
+                <Route path="feasts/:id/edit" element={<KeyedFeastEditor />} />
                 <Route path="settings" element={<Settings />} />
                 <Route
                   path="*"

@@ -4,6 +4,49 @@ import { ArrowLeft, Pencil, Heart, Clock3, Trash2, Expand } from 'lucide-react'
 import { repository, useStore } from '../data/repository'
 import { FoodImage, Modal, Empty } from '../components/ui'
 import { useToast } from '../components/toast-context'
+function renderInline(text: string) {
+  return text
+    .split(/(\*\*.*?\*\*)/g)
+    .map((t, k) =>
+      t.startsWith('**') && t.endsWith('**') && t.length > 4 ? (
+        <strong key={k}>{t.slice(2, -2)}</strong>
+      ) : (
+        t
+      ),
+    )
+}
+function renderMethod(method: string) {
+  let step = 0
+  return method
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line, i) => {
+      const heading = line.match(/^#{1,6}\s+(.+)$/)
+      if (heading) {
+        return (
+          <h3 key={i} style={{ margin: `${i === 0 ? 0 : 24}px 0 12px` }}>
+            {renderInline(heading[1])}
+          </h3>
+        )
+      }
+      const numbered = line.match(/^\d+[.、]\s*(.+)$/)
+      if (numbered) {
+        step += 1
+        return (
+          <div key={i}>
+            <span>{String(step).padStart(2, '0')}</span>
+            <p>{renderInline(numbered[1])}</p>
+          </div>
+        )
+      }
+      return (
+        <p key={i} style={{ marginBottom: 14 }}>
+          {renderInline(line)}
+        </p>
+      )
+    })
+}
 export default function RecipeDetail() {
   const { id } = useParams()
   const { recipes } = useStore()
@@ -29,10 +72,8 @@ export default function RecipeDetail() {
             className="btn subtle"
             onClick={() =>
               repository
-                .update((s) => {
-                  s.recipes.find((x) => x.id === id)!.favorite = !r.favorite
-                })
-                ?.catch((e) => toast(e.message))
+                .toggleFavorite(r.id, !r.favorite)
+                .catch((e) => toast(e instanceof Error ? e.message : '操作失败'))
             }
           >
             <Heart size={17} fill={r.favorite ? 'currentColor' : 'none'} />
@@ -122,25 +163,7 @@ export default function RecipeDetail() {
           {r.method && (
             <section>
               <h2>在厨房，慢慢来</h2>
-              <div className="method">
-                {r.method
-                  .split('\n')
-                  .filter(Boolean)
-                  .map((line, i) => (
-                    <div key={i}>
-                      <span>{String(i + 1).padStart(2, '0')}</span>
-                      <p>
-                        {line
-                          .replace(/^\d+[.、]\s*/, '')
-                          .replace(/^#+\s*/, '')
-                          .split(/(\*\*.*?\*\*)/g)
-                          .map((t, k) =>
-                            t.startsWith('**') ? <strong key={k}>{t.slice(2, -2)}</strong> : t,
-                          )}
-                      </p>
-                    </div>
-                  ))}
-              </div>
+              <div className="method">{renderMethod(r.method)}</div>
             </section>
           )}
         </article>
@@ -163,6 +186,10 @@ export default function RecipeDetail() {
                 try {
                   await repository.update((s) => {
                     s.recipes = s.recipes.filter((x) => x.id !== id)
+                    for (const f of s.feasts) {
+                      f.recipeIds = f.recipeIds.filter((rid) => rid !== id)
+                      if (id) delete f.finalMenu[id]
+                    }
                   })
                   toast('料理手记已删除')
                   nav('/recipes')

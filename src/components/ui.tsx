@@ -138,10 +138,8 @@ export function RecipeCard({
             aria-label={`${recipe.favorite ? '取消收藏' : '收藏'}${recipe.name}`}
             onClick={() =>
               repository
-                .update((s) => {
-                  s.recipes.find((r) => r.id === recipe.id)!.favorite = !recipe.favorite
-                })
-                ?.catch((e) => toast(e.message))
+                .toggleFavorite(recipe.id, !recipe.favorite)
+                .catch((e) => toast(e instanceof Error ? e.message : '操作失败'))
             }
           >
             <Heart size={17} fill={recipe.favorite ? 'currentColor' : 'none'} />

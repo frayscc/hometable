@@ -38,10 +38,15 @@ function RecipeSearch() {
   const dialog = useRef<HTMLDialogElement>(null)
   const [open, setOpen] = useState(false)
   const [q, setQ] = useState('')
+  const query = q.trim().toLowerCase()
   const matches = !open
     ? []
-    : recipes.filter((r) =>
-        [r.name, r.category, ...r.tags, r.ingredients].some((t) => t.includes(q.trim())),
+    : recipes.filter(
+        (r) =>
+          !query ||
+          [r.name, r.intro, r.category, ...r.tags, r.ingredients].some((t) =>
+            t.toLowerCase().includes(query),
+          ),
       )
   return (
     <>
