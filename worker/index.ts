@@ -3,9 +3,79 @@ import type { Recipe, Store } from '../src/types'
 import { Hono } from 'hono'
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
 import { bodyLimit } from 'hono/body-limit'
-import { active, invitation, payload, save, selection, snapshot, submit, type Bindings } from './db'
+import {
+  active,
+  favoritePatch,
+  feastPatch,
+  invitation,
+  patchFeast,
+  patchRecipeFavorite,
+  payload,
+  save,
+  selection,
+  snapshot,
+  submit,
+  type Bindings,
+} from './db'
 
-import { admin, options, digest, authRoutes } from './auth'
+import { admin, options, digest, authRoutes, ownerAuthRoutes } from './auth'
+
+const encoder = new TextEncoder()
+let cachedMediaKey: { raw: string; key: CryptoKey } | null = null
+
+function toHex(bytes: Uint8Array) {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+}
+function fromHex(hex: string) {
+  if (!/^[0-9a-f]{64}$/i.test(hex)) return null
+  const bytes = new Uint8Array(32)
+  for (let i = 0; i < 32; i++) {
+    bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16)
+  }
+  return bytes
+}
+async function importHmacKey(secret: string) {
+  if (cachedMediaKey?.raw === secret) return cachedMediaKey.key
+  const key = await crypto.subtle.importKey(
+    'raw',
+    encoder.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign', 'verify'],
+  )
+  cachedMediaKey = { raw: secret, key }
+  return key
+}
+async function getMediaKey(db: D1Database, knownSecret?: string) {
+  if (knownSecret) return importHmacKey(knownSecret)
+  if (cachedMediaKey) return cachedMediaKey.key
+  let row = await db
+    .prepare('SELECT media_secret FROM kitchen WHERE id=1')
+    .first<{ media_secret: string }>()
+  if (!row) return null
+  if (!row.media_secret) {
+    const generated = crypto.randomUUID() + crypto.randomUUID()
+    await db
+      .prepare("UPDATE kitchen SET media_secret=? WHERE id=1 AND media_secret=''")
+      .bind(generated)
+      .run()
+    row = await db
+      .prepare('SELECT media_secret FROM kitchen WHERE id=1')
+      .first<{ media_secret: string }>()
+  }
+  if (!row?.media_secret) return null
+  return importHmacKey(row.media_secret)
+}
+async function signHmac(key: CryptoKey, message: string) {
+  const sig = await crypto.subtle.sign('HMAC', key, encoder.encode(message))
+  return toHex(new Uint8Array(sig))
+}
+async function verifyHmac(key: CryptoKey, sigHex: string, message: string) {
+  const sigBytes = fromHex(sigHex)
+  if (!sigBytes) return false
+  return crypto.subtle.verify('HMAC', key, sigBytes, encoder.encode(message))
+}
+
 const app = new Hono<{ Bindings: Bindings }>().basePath('/api')
 app.use('*', async (c, next) => {
   c.header('Cache-Control', 'private, no-store')
@@ -47,6 +117,7 @@ app.use('/owner/*', async (c, next) => {
   if (!(await admin(c))) return c.json({ error: '请先登录厨房' }, 401)
   await next()
 })
+ownerAuthRoutes(app)
 app.get('/owner/kitchen', async (c) => c.json(await snapshot(c.env.DB)))
 app.put('/owner/kitchen', async (c) => {
   const parsed = payload.safeParse(await c.req.json())
@@ -55,6 +126,24 @@ app.put('/owner/kitchen', async (c) => {
   if (!(await save(c.env.DB, parsed.data)))
     return c.json({ error: '厨房已更新，请刷新后再保存。备份只能导入空厨房。' }, 409)
   return c.json(await snapshot(c.env.DB))
+})
+app.patch('/owner/recipes/:id/favorite', async (c) => {
+  const parsed = favoritePatch.safeParse(await c.req.json())
+  if (!parsed.success)
+    return c.json({ error: '请检查数据格式：' + parsed.error.issues[0].path.join('.') }, 400)
+  const result = await patchRecipeFavorite(c.env.DB, c.req.param('id'), parsed.data)
+  if (result.status === 404) return c.json({ error: '菜谱不存在' }, 404)
+  if (result.status === 409) return c.json({ error: '厨房已更新，请刷新后再试' }, 409)
+  return c.json({ revision: result.revision })
+})
+app.patch('/owner/feasts/:id', async (c) => {
+  const parsed = feastPatch.safeParse(await c.req.json())
+  if (!parsed.success)
+    return c.json({ error: '请检查数据格式：' + parsed.error.issues[0].path.join('.') }, 400)
+  const result = await patchFeast(c.env.DB, c.req.param('id'), parsed.data)
+  if (result.status === 404) return c.json({ error: '家宴不存在' }, 404)
+  if (result.status === 409) return c.json({ error: '厨房已更新，请刷新后再试' }, 409)
+  return c.json({ revision: result.revision, feast: result.feast })
 })
 app.get('/owner/orders', async (c) => {
   const { results } = await c.env.DB.prepare('SELECT data FROM orders ORDER BY updated DESC').all<{
@@ -118,34 +207,91 @@ app.get('/home', async (c, next) => {
 })
 app.on('GET', ['/menu', '/home'], async (c) => {
   const db = c.env.DB
-  const [schema, head, rows] = await db.batch<Record<string, string>>([
+  const [schema, head, rows] = await db.batch<Record<string, string | number>>([
     db.prepare(
-      "SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('passkeys','kitchen','recipes','bootstrap','ceremonies','sessions','feasts','orders','login_limits')",
+      "SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('passkeys','kitchen','recipes','bootstrap','ceremonies','sessions','feasts','orders','login_limits','owner_auth')",
     ),
-    db.prepare('SELECT profile FROM kitchen WHERE id=1'),
+    db.prepare('SELECT profile, media_epoch, media_secret FROM kitchen WHERE id=1'),
     db.prepare(
       "SELECT data FROM recipes WHERE json_type(data,'$.published')='true' ORDER BY json_extract(data,'$.createdAt') DESC",
     ),
   ])
-  if (Number(schema.results[0].n) !== 9) return c.json({ error: '请先完成 D1 数据库迁移' }, 503)
-  const profile = JSON.parse(String(head.results[0].profile)) as Pick<
+  if (Number(schema.results[0].n) !== 10) return c.json({ error: '请先完成 D1 数据库迁移' }, 503)
+  const headRow = head.results[0]
+  const profile = JSON.parse(String(headRow.profile)) as Pick<
     Store,
     'host' | 'avatar' | 'kitchenName'
   >
-  return c.json(
-    publicMenu(
-      profile,
-      rows.results.map((r) => JSON.parse(String(r.data)) as Recipe),
-    ),
+  const menu = publicMenu(
+    profile,
+    rows.results.map((r) => JSON.parse(String(r.data)) as Recipe),
   )
+  const hasMedia =
+    Boolean(menu.avatar?.startsWith('/api/media/')) ||
+    menu.dishes.some(
+      (d) =>
+        d.cover?.startsWith('/api/media/') ||
+        d.versions?.thumb.startsWith('/api/media/') ||
+        d.versions?.standard.startsWith('/api/media/'),
+    )
+  if (!hasMedia) return c.json(menu)
+  const hmacKey = await getMediaKey(db, String(headRow.media_secret || '') || undefined)
+  if (!hmacKey) return c.json(menu)
+  const epoch = String(headRow.media_epoch ?? 0)
+  const signPublic = async (url?: string) => {
+    if (!url || !url.startsWith('/api/media/')) return url
+    const key = url.slice('/api/media/'.length)
+    const sig = await signHmac(hmacKey, `pub:${epoch}:${key}`)
+    return `${url}?pub=${epoch}&sig=${sig}`
+  }
+  const avatar = await signPublic(menu.avatar)
+  const dishes = await Promise.all(
+    menu.dishes.map(async (d) => ({
+      ...d,
+      cover: await signPublic(d.cover),
+      versions: d.versions
+        ? {
+            ...d.versions,
+            thumb: (await signPublic(d.versions.thumb))!,
+            standard: (await signPublic(d.versions.standard))!,
+          }
+        : undefined,
+    })),
+  )
+  return c.json({ ...menu, avatar, dishes })
 })
 app.get('/media/:key', async (c) => {
   const key = c.req.param('key')
   if (!/^[a-f0-9]{64}\.(jpeg|webp|png)$/.test(key)) return c.notFound()
   const url = '/api/media/' + key
   const start = Date.now()
+  const pub = c.req.query('pub')
+  const sig = c.req.query('sig')
   const token = c.req.query('invite')
-  if (token !== undefined) {
+  const exp = c.req.query('exp')
+  if (pub !== undefined && sig !== undefined) {
+    if (!/^\d+$/.test(pub)) return c.notFound()
+    const hmacKey = await getMediaKey(c.env.DB)
+    if (!hmacKey || !(await verifyHmac(hmacKey, sig, `pub:${pub}:${key}`))) return c.notFound()
+    const allowed = await c.env.DB.prepare(
+      'SELECT 1 FROM kitchen WHERE id=1 AND media_epoch=?',
+    )
+      .bind(Number(pub))
+      .first()
+    if (!allowed) return c.notFound()
+  } else if (token !== undefined && exp !== undefined && sig !== undefined) {
+    if (!/^\d+$/.test(exp) || Date.now() >= Number(exp)) return c.notFound()
+    const hmacKey = await getMediaKey(c.env.DB)
+    if (!hmacKey || !(await verifyHmac(hmacKey, sig, `inv:${token}:${exp}:${key}`))) {
+      return c.notFound()
+    }
+    const allowed = await c.env.DB.prepare(
+      "SELECT 1 FROM feasts WHERE token=?1 AND json_extract(data,'$.status')='open' AND julianday(json_extract(data,'$.deadline'))>julianday('now')",
+    )
+      .bind(token)
+      .first()
+    if (!allowed) return c.notFound()
+  } else if (token !== undefined) {
     const allowed = await c.env.DB.prepare(
       `
  SELECT 1 FROM feasts f WHERE f.token=?1
@@ -231,19 +377,55 @@ app.get('/invite/:token', async (c) => {
       feasts: [{ token, status: f.status === 'closed' ? 'closed' : 'ended', deadline: f.deadline }],
     })
   setCookie(c, 'ht_guest', cookie, options(c, 90 * 86400))
-  const image = (url: string) =>
-    url.startsWith('/api/media/') ? url + '?invite=' + encodeURIComponent(token) : url
-  const variants = (v: Recipe['photos'][number]['versions']) =>
-    v && { ...v, thumb: image(v.thumb), standard: image(v.standard) }
-  const recipes = items.map(({ id, name, category, intro, photos }) => ({
-    id,
-    name,
-    category,
-    intro,
-    photos: photos
-      .slice(0, 1)
-      .map((p) => ({ url: image(p.url), versions: variants(p.versions), position: p.position })),
-  }))
+  const hasMedia =
+    f.cover.startsWith('/api/media/') ||
+    Boolean(f.versions?.thumb.startsWith('/api/media/')) ||
+    Boolean(f.versions?.standard.startsWith('/api/media/')) ||
+    items.some((r) => {
+      const p = r.photos[0]
+      return (
+        p &&
+        (p.url.startsWith('/api/media/') ||
+          p.versions?.thumb.startsWith('/api/media/') ||
+          p.versions?.standard.startsWith('/api/media/'))
+      )
+    })
+  const hmacKey = hasMedia ? await getMediaKey(c.env.DB, head.mediaSecret || undefined) : null
+  const deadlineMs = String(Date.parse(f.deadline))
+  const encodedToken = encodeURIComponent(token)
+  const image = async (url: string) => {
+    if (!url.startsWith('/api/media/')) return url
+    if (!hmacKey) return `${url}?invite=${encodedToken}`
+    const key = url.slice('/api/media/'.length)
+    const sig = await signHmac(hmacKey, `inv:${token}:${deadlineMs}:${key}`)
+    return `${url}?invite=${encodedToken}&exp=${deadlineMs}&sig=${sig}`
+  }
+  const variants = async (v: Recipe['photos'][number]['versions']) =>
+    v && { ...v, thumb: await image(v.thumb), standard: await image(v.standard) }
+  const recipes = await Promise.all(
+    items.map(async ({ id, name, category, intro, photos }) => ({
+      id,
+      name,
+      category,
+      intro,
+      photos: await Promise.all(
+        photos.slice(0, 1).map(async (p) => ({
+          url: await image(p.url),
+          versions: await variants(p.versions),
+          position: p.position,
+        })),
+      ),
+    })),
+  )
+  const itemCategories = new Set(recipes.map((r) => r.category))
+  const categories: string[] = []
+  const seen = new Set<string>()
+  for (const cat of [...head.profile.categories, ...itemCategories]) {
+    if (itemCategories.has(cat) && !seen.has(cat)) {
+      seen.add(cat)
+      categories.push(cat)
+    }
+  }
   const guests = mine
     ? {
         [f.id]: {
@@ -259,8 +441,10 @@ app.get('/invite/:token', async (c) => {
     host: head.profile.host,
     recipes,
     guests,
-    categories: [...new Set(recipes.map((r) => r.category))],
-    feasts: [{ ...f, cover: image(f.cover), versions: variants(f.versions), finalMenu: {} }],
+    categories,
+    feasts: [
+      { ...f, cover: await image(f.cover), versions: await variants(f.versions), finalMenu: {} },
+    ],
   })
 })
 app.post('/invite/:token/orders', async (c) => {
