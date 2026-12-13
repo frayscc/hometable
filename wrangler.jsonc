@@ -12,10 +12,10 @@
     {
       "binding": "DB",
       "database_name": "kitchen-data",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "b353a3a0-719e-4b98-b271-8d4e1ecd85b5",
     },
   ],
-  "r2_buckets": [{ "binding": "PHOTOS", "bucket_name": "kitchen-images" }],
+  "r2_buckets": [{ "binding": "PHOTOS", "bucket_name": "hometable-images" }],
   "workers_dev": true,
   "preview_urls": false,
   "observability": {
