@@ -9,8 +9,18 @@ import { useToast } from '../components/toast-context'
 export default function Settings() {
   const store = useStore()
   const [saving, setSaving] = useState(false)
-  const [name, setName] = useState(store.kitchenName ?? '')
-  const [host, setHost] = useState(store.host)
+  const [synced, setSynced] = useState({
+    kitchenName: store.kitchenName ?? '',
+    host: store.host,
+  })
+  const [name, setName] = useState(synced.kitchenName)
+  const [host, setHost] = useState(synced.host)
+  const nextKitchenName = store.kitchenName ?? ''
+  if (synced.kitchenName !== nextKitchenName || synced.host !== store.host) {
+    setSynced({ kitchenName: nextKitchenName, host: store.host })
+    setName(nextKitchenName)
+    setHost(store.host)
+  }
   const [cat, setCat] = useState('')
   const [tag, setTag] = useState('')
   const [reset, setReset] = useState(false)
@@ -293,6 +303,7 @@ export default function Settings() {
                   repository.reset()
                   setReset(false)
                   setHost(repository.get().host)
+                  setName(repository.get().kitchenName ?? '')
                   toast('演示数据已恢复')
                 } catch {
                   toast('恢复失败，请检查存储空间')

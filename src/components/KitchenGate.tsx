@@ -1,8 +1,8 @@
-import { passkey, describeAuthError } from '../data/passkeys'
+import { passkey, describeAuthError, fetchAuthStatus } from '../data/passkeys'
 import { Fingerprint } from 'lucide-react'
 import { useState, useEffect, type ReactNode } from 'react'
 import { useLocation } from 'react-router-dom'
-import { connected, ApiError, request } from '../data/api'
+import { connected, ApiError, request, type AuthStatus } from '../data/api'
 import { loadKitchen, refreshOrders, refreshInvite } from '../data/repository'
 import type { Menu } from '../data/menu'
 import MenuPage from '../pages/MenuPage'
@@ -25,13 +25,14 @@ function Access({ token, children }: { token: string; children: ReactNode }) {
   const [initial, setInitial] = useState<Menu>()
   const [home] = useState(pathname === '/')
   const [phase, setPhase] = useState<'loading' | 'ready' | 'login' | 'error'>('loading')
+  const [initialPassword, setInitialPassword] = useState('')
   const [password, setPassword] = useState('')
-  const [first, setFirst] = useState<boolean>()
+  const [authStatus, setAuthStatus] = useState<AuthStatus>()
   const [busy, setBusy] = useState(false)
   useEffect(() => {
     if (phase === 'login' && pathname !== '/')
-      request<{ initialized: boolean }>('auth/status')
-        .then((r) => setFirst(!r.initialized))
+      fetchAuthStatus()
+        .then(setAuthStatus)
         .catch(() => setPhase('error'))
   }, [phase, pathname])
   const [error, setError] = useState('')
@@ -78,56 +79,151 @@ function Access({ token, children }: { token: string; children: ReactNode }) {
   if (phase === 'ready') return children
   if (phase === 'login' && pathname === '/') return <MenuPage initial={initial} />
   const retry = () => {
+    setAuthStatus(undefined)
     setPhase('loading')
     setAttempt((a) => a + 1)
+  }
+  const syncAuthStatus = () => {
+    void fetchAuthStatus()
+      .then(setAuthStatus)
+      .catch(() => {})
   }
   return (
     <main className="access">
       <section>
         <Brand />
-        {phase === 'login' && first !== undefined ? (
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault()
-              setError('')
-              setBusy(true)
-              try {
-                await passkey(first ? 'first' : 'login', first ? password.trim() : undefined)
-                setPassword('')
-                setFirst(false)
-                retry()
-              } catch (e) {
-                setError(describeAuthError(e))
-                void request<{ initialized: boolean }>('auth/status')
-                  .then((r) => setFirst(!r.initialized))
-                  .catch(() => {})
-              } finally {
-                setBusy(false)
-              }
-            }}
-          >
-            <h1>{first ? '开启厨房' : '回到厨房'}</h1>
-            {first && (
-              <>
-                <label>
-                  初始化密码
-                  <input
-                    type="password"
-                    autoComplete="one-time-code"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    required
-                  />
-                </label>
-                <p className="muted">首次设置成功后，初始化密码立即失效。</p>
-              </>
-            )}
-            {error && <p role="alert">{error}</p>}
-            <button disabled={busy} className="btn primary full">
-              <Fingerprint size={21} />
-              {busy ? '等待设备验证…' : first ? '创建通行密钥' : '使用通行密钥登录'}
-            </button>
-          </form>
+        {phase === 'login' && authStatus !== undefined ? (
+          !authStatus.initialized ? (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault()
+                const nextPassword = password.trim()
+                if (nextPassword.length < 8) {
+                  setError('厨房登录密码至少需要 8 位字符')
+                  return
+                }
+                setError('')
+                setBusy(true)
+                try {
+                  await request('auth/setup', 'POST', {
+                    initialPassword: initialPassword.trim(),
+                    newPassword: nextPassword,
+                  })
+                  setInitialPassword('')
+                  setPassword('')
+                  retry()
+                } catch (err) {
+                  setError(describeAuthError(err))
+                  syncAuthStatus()
+                } finally {
+                  setBusy(false)
+                }
+              }}
+            >
+              <h1>开启厨房</h1>
+              <label>
+                初始化密码
+                <input
+                  type="password"
+                  autoComplete="one-time-code"
+                  value={initialPassword}
+                  onChange={(e) => setInitialPassword(e.target.value)}
+                  required
+                />
+              </label>
+              <label>
+                设置厨房登录密码
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  minLength={8}
+                  placeholder="至少 8 位字符"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                />
+              </label>
+              <p className="muted">
+                设置密码后即可进入厨房；绑好正式域名后可在「厨房设置」绑定通行密钥。
+              </p>
+              {error && <p role="alert">{error}</p>}
+              <button disabled={busy} className="btn primary full">
+                {busy ? '正在开启…' : '开启厨房'}
+              </button>
+            </form>
+          ) : (
+            <div className="access-panel">
+              <h1>回到厨房</h1>
+              {authStatus.canPasswordLogin && (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault()
+                    setError('')
+                    setBusy(true)
+                    try {
+                      await request('auth/login', 'POST', { password: password.trim() })
+                      setPassword('')
+                      retry()
+                    } catch (err) {
+                      setError(describeAuthError(err))
+                      syncAuthStatus()
+                    } finally {
+                      setBusy(false)
+                    }
+                  }}
+                >
+                  <label>
+                    厨房登录密码
+                    <input
+                      type="password"
+                      autoComplete="current-password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      required
+                    />
+                  </label>
+                  {error && <p role="alert">{error}</p>}
+                  <button disabled={busy} className="btn primary full">
+                    {busy ? '正在登录…' : '密码登录'}
+                  </button>
+                </form>
+              )}
+              {authStatus.canPasswordLogin && authStatus.hasPasskey && (
+                <div className="access-divider">
+                  <span>或</span>
+                </div>
+              )}
+              {authStatus.hasPasskey && (
+                <>
+                  {!authStatus.canPasswordLogin && error && <p role="alert">{error}</p>}
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className={authStatus.canPasswordLogin ? 'btn full' : 'btn primary full'}
+                    onClick={async () => {
+                      setError('')
+                      setBusy(true)
+                      try {
+                        await passkey('login')
+                        retry()
+                      } catch (err) {
+                        setError(describeAuthError(err))
+                        syncAuthStatus()
+                      } finally {
+                        setBusy(false)
+                      }
+                    }}
+                  >
+                    <Fingerprint size={21} />
+                    {busy ? '等待设备验证…' : '使用通行密钥登录'}
+                  </button>
+                </>
+              )}
+              {!authStatus.canPasswordLogin && !authStatus.hasPasskey && (
+                <p role="alert">当前没有可用的登录方式，请检查服务配置。</p>
+              )}
+            </div>
+          )
         ) : phase === 'error' ? (
           <button className="btn" onClick={retry}>
             {error || '连接失败'}，点击重试
