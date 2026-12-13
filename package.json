@@ -12,9 +12,14 @@
     "format": "prettier --write src tests *.ts *.md",
     "db:local": "wrangler d1 migrations apply hometable --local",
     "dev:app": "node scripts/local-secret.mjs && npm run db:local && npm run build && wrangler dev --local --ip 127.0.0.1 --port 8787 --show-interactive-dev-session=false",
-    "test:app": "node scripts/local-secret.mjs && npm run build && playwright test -c integration/playwright.config.ts"
+    "test:app": "node scripts/local-secret.mjs && npm run build && playwright test -c integration/playwright.config.ts",
+    "build:production": "npm run build && node scripts/production-assets.mjs",
+    "deploy:production": "npm run build:production && wrangler deploy --config wrangler.production.jsonc",
+    "cf:upload": "wrangler versions upload --config wrangler.production.jsonc"
   },
   "dependencies": {
+    "@simplewebauthn/browser": "^14.2.0",
+    "@simplewebauthn/server": "^14.2.0",
     "@tailwindcss/vite": "^4.3.5",
     "drizzle-orm": "^0.45.4",
     "hono": "^5.0.2",

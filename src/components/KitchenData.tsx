@@ -1,3 +1,4 @@
+import { passkey, describeAuthError } from '../data/passkeys'
 import { useState } from 'react'
 import { backup, connected, request } from '../data/api'
 import { restoreKitchen, useStore } from '../data/repository'
@@ -19,6 +20,29 @@ export function KitchenData() {
   }
   return (
     <>
+      {connected && (
+        <>
+          <h2>通行密钥</h2>
+          <p className="muted">登录后五分钟内，可用另一台设备或安全密钥添加备用登录方式。</p>
+          <button
+            className="btn"
+            disabled={busy}
+            onClick={() =>
+              perform(async () => {
+                try {
+                  await passkey('add')
+                  toast('备用通行密钥已添加')
+                } catch (e) {
+                  toast(describeAuthError(e))
+                }
+              })
+            }
+          >
+            添加备用通行密钥
+          </button>
+          <hr />
+        </>
+      )}
       <h2>厨房数据</h2>
       <p className="muted">
         {connected
@@ -77,7 +101,7 @@ export function KitchenData() {
               onClick={() =>
                 perform(async () => {
                   await request('logout', 'POST')
-                  location.replace('/')
+                  location.replace('/settings')
                 })
               }
             >

@@ -80,7 +80,9 @@ export default function RecipeDetail() {
           )}
         </div>
         <article className="detail-copy">
-          <span className="eyebrow">{[r.category, ...r.tags].filter(Boolean).join(' · ')}</span>
+          <span className="eyebrow">
+            {[r.published ? '已公开' : '', r.category, ...r.tags].filter(Boolean).join(' · ')}
+          </span>
           <h1>{r.name}</h1>
           {r.intro && <p className="detail-intro">{r.intro}</p>}
           {(r.time || r.difficulty) && (

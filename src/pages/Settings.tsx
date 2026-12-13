@@ -1,3 +1,4 @@
+import { prepareImage } from '../data/images'
 import { connected } from '../data/api'
 import { KitchenData } from '../components/KitchenData'
 import { useState } from 'react'
@@ -7,6 +8,7 @@ import { PageTitle, Modal } from '../components/ui'
 import { useToast } from '../components/toast-context'
 export default function Settings() {
   const store = useStore()
+  const [saving, setSaving] = useState(false)
   const [host, setHost] = useState(store.host)
   const [cat, setCat] = useState('')
   const [tag, setTag] = useState('')
@@ -29,6 +31,60 @@ export default function Settings() {
       <div className="settings-layout">
         <section className="settings-section">
           <h2>这是谁的厨房</h2>
+          <div className="portrait-row">
+            <span className="avatar">
+              {store.avatar ? <img src={store.avatar} alt="主人头像" /> : store.host.slice(0, 1)}
+            </span>
+            <label className="btn">
+              {saving ? '保存中…' : store.avatar ? '更换头像' : '上传头像'}
+              <input
+                type="file"
+                hidden
+                disabled={saving}
+                aria-label="选择头像"
+                accept="image/jpeg,image/png,image/webp"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0]
+                  e.target.value = ''
+                  if (!file) return
+                  setSaving(true)
+                  try {
+                    const { url } = await prepareImage(file, true)
+                    if (
+                      await update((s) => {
+                        s.avatar = url
+                      })
+                    )
+                      toast('头像已保存')
+                  } catch {
+                    toast('头像读取失败，请选择 20 MB 以内的照片')
+                  } finally {
+                    setSaving(false)
+                  }
+                }}
+              />
+            </label>
+            {store.avatar && (
+              <button
+                disabled={saving}
+                className="text-link"
+                onClick={() =>
+                  update((s) => {
+                    delete s.avatar
+                  })
+                }
+              >
+                移除头像
+              </button>
+            )}
+          </div>
+          <p className="muted">
+            头像和昵称会显示在
+            <a className="text-link" href="/menu">
+              公开菜单
+            </a>
+            。
+          </p>
           <label>
             主人昵称
             <input value={host} maxLength={20} onChange={(e) => setHost(e.target.value)} />

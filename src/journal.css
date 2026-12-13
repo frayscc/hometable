@@ -1312,3 +1312,125 @@ body:has(.finder[open]) {
   gap: 12px;
   margin-top: 20px;
 }
+
+.avatar img,
+.menu-title img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+}
+.portrait-row,
+.open-menu header,
+.menu-title,
+.menu-filters,
+.editor-aside label.publish-option {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.portrait-row .avatar,
+.menu-title img {
+  width: 74px;
+  height: 74px;
+  font-size: 28px;
+}
+.portrait-row label.btn {
+  margin: 0;
+  cursor: pointer;
+  display: inline-flex;
+}
+.portrait-row input[hidden] {
+  display: none;
+}
+.editor-aside label.publish-option {
+  flex-direction: row;
+  cursor: pointer;
+  font-size: 16px;
+  gap: 10px;
+}
+.editor-aside .publish-option input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--olive);
+  margin: 0;
+}
+.open-menu.journal {
+  padding-top: 0;
+}
+.open-menu header {
+  justify-content: space-between;
+  padding: 24px 0;
+}
+.menu-title {
+  background:
+    url(/ink-bamboo.svg) right top/auto 96% no-repeat,
+    var(--rice-paper);
+  padding: clamp(24px, 4vw, 58px);
+  border-radius: var(--photo-radius);
+  margin-bottom: 32px;
+  flex-wrap: nowrap;
+}
+.menu-title div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  max-width: 65%;
+}
+.menu-title p {
+  font-size: 16px;
+  color: var(--olive);
+}
+.menu-title h1 {
+  font: 400 clamp(32px, 4vw, 54px)/1.3 var(--serif);
+  letter-spacing: 0.05em;
+  margin: 4px 0 0;
+}
+.menu-filters {
+  margin-bottom: 26px;
+  gap: 10px 24px;
+  font-size: 16px;
+}
+.menu-filters button {
+  padding: 6px 0;
+  border-bottom: 2px solid transparent;
+  overflow-wrap: anywhere;
+}
+.menu-filters [aria-pressed='true'] {
+  color: var(--olive);
+  border-color: currentColor;
+}
+.menu-dish {
+  text-align: left;
+  align-self: start;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.menu-dish strong {
+  display: block;
+  font: 400 clamp(22px, 2vw, 30px)/1.5 var(--serif);
+  margin-top: 12px;
+}
+.menu-intro {
+  margin-top: 16px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 16px;
+}
+@media (max-width: 600px) {
+  .menu-title {
+    background-size:
+      25% auto,
+      auto,
+      auto;
+    gap: 12px;
+    padding: 24px 16px;
+  }
+  .menu-title img {
+    width: 54px;
+    height: 54px;
+  }
+  .open-menu header {
+    padding: 18px 0;
+  }
+}

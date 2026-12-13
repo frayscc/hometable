@@ -347,6 +347,15 @@ export default function RecipeEditor() {
               <option>需要耐心</option>
             </select>
           </label>
+          <label className="publish-option">
+            <input
+              type="checkbox"
+              checked={!!draft.published}
+              onChange={(e) => field('published', e.target.checked)}
+            />
+            公开这道菜
+          </label>
+          <p className="muted">访客可见菜名、分类、封面和简介。</p>
           <div className="aside-note">
             不必每项都填。
             <br />
@@ -362,7 +371,7 @@ export default function RecipeEditor() {
         </p>
       )}
       <div className="editor-bottom">
-        <span className="muted">仅保存在当前浏览器 · 菜名必填</span>
+        <span className="muted">{draft.published ? '公开展示' : '私人手记'} · 菜名必填</span>
         <button className="btn primary" disabled={busy}>
           保存这份味道
         </button>

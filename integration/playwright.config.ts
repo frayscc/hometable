@@ -1,6 +1,6 @@
 import { defineConfig } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
-const baseURL = 'http://127.0.0.1:8791'
+const baseURL = 'http://localhost:8791'
 const dir = '.wrangler/test-' + randomUUID()
 export default defineConfig({
   testDir: '.',

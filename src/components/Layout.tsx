@@ -102,7 +102,7 @@ function RecipeSearch() {
   )
 }
 export function Layout() {
-  const { host } = useStore()
+  const { host, avatar } = useStore()
   const { pathname } = useLocation()
   return (
     <div className="kitchen">
@@ -127,7 +127,7 @@ export function Layout() {
               </Link>
             )}
             <Link className="avatar" aria-label="厨房设置" to="/settings">
-              {host.slice(0, 1)}
+              {avatar ? <img src={avatar} alt="主人头像" /> : host.slice(0, 1)}
             </Link>
           </div>
         </div>

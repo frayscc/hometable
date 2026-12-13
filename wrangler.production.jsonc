@@ -1,0 +1,24 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "hometable",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-06-01",
+  "assets": {
+    "directory": "./.local/site",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"],
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "hometable",
+      "database_id": "33163f70-f3ed-474f-bfd9-1481f7dc095c",
+    },
+  ],
+  "r2_buckets": [{ "binding": "PHOTOS", "bucket_name": "hometable-photos" }],
+  "vars": { "APP_ORIGIN": "https://hometable.frayde.com" },
+  "routes": [{ "pattern": "hometable.frayde.com", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+}

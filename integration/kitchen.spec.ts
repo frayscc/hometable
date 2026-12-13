@@ -4,11 +4,37 @@ import { createSeed } from '../src/data/seed'
 const password = readFileSync('.dev.vars', 'utf8')
   .match(/^ADMIN_PASSWORD=(.+)$/m)![1]
   .trim()
+async function credentials({ session, authenticatorId }: Awaited<ReturnType<typeof device>>) {
+  return (await session.send('WebAuthn.getCredentials', { authenticatorId })).credentials
+}
+let credential: Awaited<ReturnType<typeof credentials>>[number]
+async function device(p: Page) {
+  const session = await p.context().newCDPSession(p)
+  await session.send('WebAuthn.enable')
+  const { authenticatorId } = await session.send('WebAuthn.addVirtualAuthenticator', {
+    options: {
+      protocol: 'ctap2',
+      transport: 'internal',
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      automaticPresenceSimulation: true,
+    },
+  })
+  return { session, authenticatorId }
+}
 async function login(p: Page) {
-  await p.goto('/')
-  await p.getByLabel('厨房密码').fill(password)
-  await p.getByText('进入厨房').click()
+  const { session, authenticatorId } = await device(p)
+  await p.goto('/settings')
+  if (await p.evaluate(async () => (await (await fetch('/api/auth/status')).json()).initialized)) {
+    await session.send('WebAuthn.addCredential', { authenticatorId, credential })
+    await p.getByText('使用通行密钥登录').click()
+  } else {
+    await p.getByLabel('初始化密码').fill(password)
+    await p.getByText('创建通行密钥').click()
+  }
   await expect(p.locator('nav').first()).toBeVisible()
+  credential = (await credentials({ session, authenticatorId }))[0]
 }
 test('独立会话：登录、上传、家宴、同名访客、汇总、关闭、备份和注销', async ({
   page,
@@ -27,13 +53,13 @@ test('独立会话：登录、上传、家宴、同名访客、汇总、关闭�
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(legacy)),
   }
-  await p.locator('input[type=file]').setInputFiles(file)
+  await p.locator('input[accept=".json"]').setInputFiles(file)
   await expect(p.getByLabel('主人昵称')).toHaveValue('迁移厨房')
   const restored = await (await p.request.get(baseURL + '/api/owner/kitchen')).json()
   expect(restored.recipes.length).toBe(26)
   expect(restored.orders.length).toBe(8)
   expect(restored.feasts[0].token).not.toEqual('saturday-table')
-  await p.locator('input[type=file]').setInputFiles(file)
+  await p.locator('input[accept=".json"]').setInputFiles(file)
   await expect(p.getByText('只能将 HomeTable 备份导入尚未写入的厨房。')).toBeVisible()
   await p.goto('/recipes/new')
   await p.getByLabel('菜名（必填）').fill('试菜')
@@ -117,7 +143,7 @@ test('独立会话：登录、上传、家宴、同名访客、汇总、关闭�
   await p.getByText('检查闲置照片').click()
   await expect(p.getByText('没有可清理的照片')).toBeVisible()
   await p.getByText('退出登录').click()
-  await expect(p.getByText('进入厨房')).toBeVisible()
+  await expect(p.getByText('使用通行密钥登录')).toBeVisible()
   for (const g of guests) await g.close()
 })
 
@@ -208,4 +234,83 @@ test('透明照片通过 R2 保存，重新取景后保留透明边角', async (
     return [ctx.getImageData(1, 1, 1, 1).data[3], ctx.getImageData(50, 38, 1, 1).data[3]]
   })
   expect(alpha).toEqual([0, 255])
+})
+
+test('公开菜单仅展示选定菜品和头像，撤销后原地址不可访问', async ({ page, browser }) => {
+  await login(page)
+  await page.getByLabel('选择头像').setInputFiles('public/demo/52945.jpg')
+  await expect(page.getByText('头像已保存')).toBeVisible()
+  await page.reload()
+  await expect(page.locator('.portrait-row img')).toHaveJSProperty('naturalWidth', 384)
+  const guest = await browser.newPage()
+  await guest.goto('/')
+  await expect(guest.getByText('菜单还在准备中，改天再来看看。')).toBeVisible()
+  const kitchen = await (await page.request.get('/api/owner/kitchen')).json()
+  const dish = kitchen.recipes.find((r: { name: string }) => r.name === '透明封面')
+  const edit = '/recipes/' + dish.id + '/edit'
+  await page.goto(edit)
+  await page.locator('.intro-input').fill('一碟家常滋味')
+  await page.getByLabel('个人心得').fill('不公开的调料')
+  await page.getByLabel('公开这道菜').check()
+  await page.getByRole('button', { name: '保存手记', exact: true }).click()
+  await expect(page.locator('.detail-copy h1')).toBeVisible()
+  const menu = await (await guest.request.get('/api/menu')).json()
+  expect(menu.dishes).toHaveLength(1)
+  expect(Object.keys(menu.dishes[0])).toEqual(expect.arrayContaining(['name', 'cover', 'intro']))
+  expect(JSON.stringify(menu)).not.toMatch(
+    /notes|ingredients|method|source|feasts|orders|不公开的调料/,
+  )
+  expect((await guest.request.get(dish.photos[0].source)).status()).toBe(404)
+  expect((await guest.request.get(menu.avatar)).status()).toBe(200)
+  for (const width of [1440, 390]) {
+    await guest.setViewportSize({ width, height: 844 })
+    await guest.goto('/')
+    await expect(guest.locator('.menu-dish img')).toHaveJSProperty('naturalWidth', 580)
+    await guest.evaluate(() => document.fonts.ready)
+    expect(await guest.evaluate(() => document.body.scrollWidth)).toBe(width)
+    await guest.screenshot({ path: 'test-results/menu-' + width + '.png' })
+    await guest.getByText('透明封面').click()
+    await expect(guest.getByText('一碟家常滋味')).toBeVisible()
+  }
+  await page.goto(edit)
+  await page.getByLabel('公开这道菜').uncheck()
+  await page.getByRole('button', { name: '保存手记', exact: true }).click()
+  await expect(page.locator('.detail-copy h1')).toBeVisible()
+  expect((await guest.request.get(menu.dishes[0].cover)).status()).toBe(404)
+  await page.goto('/settings')
+  await page.getByText('移除头像').click()
+  await expect(page.locator('.portrait-row img')).toHaveCount(0)
+  expect((await guest.request.get(menu.avatar)).status()).toBe(404)
+  await guest.close()
+})
+
+test('初始化密码无法复用，旧登录入口失效，备用密钥须登录后添加', async ({ page, baseURL }) => {
+  await login(page)
+  const options = (purpose: string) =>
+    page.request.post('/api/auth/options', {
+      headers: { Origin: baseURL! },
+      data: { purpose, password },
+    })
+  expect((await options('first')).status()).toBe(409)
+  expect(
+    (
+      await page.request.post('/api/login', { headers: { Origin: baseURL! }, data: { password } })
+    ).status(),
+  ).toBe(404)
+  await page.goto('/settings')
+  await page.getByText('退出登录').click()
+  await expect(page.getByText('使用通行密钥登录')).toBeVisible()
+  expect((await options('add')).status()).toBe(401)
+  expect((await page.request.get('/api/owner/kitchen')).status()).toBe(401)
+  await page.getByText('使用通行密钥登录').click()
+  await expect(page.locator('nav').first()).toBeVisible()
+
+  const backup = await page.context().newPage()
+  await device(backup)
+  await backup.goto('/settings')
+  await backup.getByText('添加备用通行密钥', { exact: true }).click()
+  await expect(backup.getByText('备用通行密钥已添加')).toBeVisible()
+  await backup.getByText('退出登录').click()
+  await backup.getByText('使用通行密钥登录').click()
+  await expect(backup.locator('nav').first()).toBeVisible()
 })

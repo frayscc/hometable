@@ -1,12 +1,16 @@
+import { passkey, describeAuthError } from '../data/passkeys'
+import { Fingerprint } from 'lucide-react'
 import { useState, useEffect, type ReactNode } from 'react'
 import { useLocation } from 'react-router-dom'
 import { connected, ApiError, request } from '../data/api'
 import { loadKitchen, refreshOrders, refreshInvite } from '../data/repository'
+import MenuPage from '../pages/MenuPage'
 import { Brand } from './Layout'
 
 export function KitchenGate({ children }: { children: ReactNode }) {
   const { pathname } = useLocation()
   const token = pathname.match(/^\/invite\/([^/]+)/)?.[1] ?? ''
+  if (pathname === '/menu') return <MenuPage />
   if (!connected) return children
   return (
     <Access key={token} token={token}>
@@ -16,8 +20,17 @@ export function KitchenGate({ children }: { children: ReactNode }) {
 }
 
 function Access({ token, children }: { token: string; children: ReactNode }) {
+  const { pathname } = useLocation()
   const [phase, setPhase] = useState<'loading' | 'ready' | 'login' | 'error'>('loading')
   const [password, setPassword] = useState('')
+  const [first, setFirst] = useState<boolean>()
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    if (phase === 'login' && pathname !== '/')
+      request<{ initialized: boolean }>('auth/status')
+        .then((r) => setFirst(!r.initialized))
+        .catch(() => setPhase('error'))
+  }, [phase, pathname])
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
@@ -49,6 +62,7 @@ function Access({ token, children }: { token: string; children: ReactNode }) {
     }
   }, [token, phase])
   if (phase === 'ready') return children
+  if (phase === 'login' && pathname === '/') return <MenuPage />
   const retry = () => {
     setPhase('loading')
     setAttempt((a) => a + 1)
@@ -57,34 +71,48 @@ function Access({ token, children }: { token: string; children: ReactNode }) {
     <main className="access">
       <section>
         <Brand />
-        {phase === 'login' ? (
+        {phase === 'login' && first !== undefined ? (
           <form
             onSubmit={async (e) => {
               e.preventDefault()
               setError('')
+              setBusy(true)
               try {
-                await request('login', 'POST', { password })
+                await passkey(first ? 'first' : 'login', first ? password.trim() : undefined)
                 setPassword('')
+                setFirst(false)
                 retry()
               } catch (e) {
-                setError(e instanceof Error ? e.message : '登录失败')
+                setError(describeAuthError(e))
+                void request<{ initialized: boolean }>('auth/status')
+                  .then((r) => setFirst(!r.initialized))
+                  .catch(() => {})
+              } finally {
+                setBusy(false)
               }
             }}
           >
-            <h1>回到厨房</h1>
-            <label>
-              厨房密码
-              <input
-                autoComplete="current-password"
-                autoFocus
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-              />
-            </label>
+            <h1>{first ? '开启厨房' : '回到厨房'}</h1>
+            {first && (
+              <>
+                <label>
+                  初始化密码
+                  <input
+                    type="password"
+                    autoComplete="one-time-code"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    required
+                  />
+                </label>
+                <p className="muted">首次设置成功后，初始化密码立即失效。</p>
+              </>
+            )}
             {error && <p role="alert">{error}</p>}
-            <button className="btn primary full">进入厨房</button>
+            <button disabled={busy} className="btn primary full">
+              <Fingerprint size={21} />
+              {busy ? '等待设备验证…' : first ? '创建通行密钥' : '使用通行密钥登录'}
+            </button>
           </form>
         ) : phase === 'error' ? (
           <button className="btn" onClick={retry}>

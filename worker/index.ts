@@ -1,40 +1,23 @@
-import { Hono, type Context } from 'hono'
+import { publicMenu } from '../src/data/menu'
+import type { Recipe, Store } from '../src/types'
+import { Hono } from 'hono'
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
 import { bodyLimit } from 'hono/body-limit'
 import { active, invitation, payload, save, selection, snapshot, submit, type Bindings } from './db'
 
-type Env = { Bindings: Bindings }
-type Ctx = Context<Env>
-const app = new Hono<Env>().basePath('/api')
-const digest = async (value: string | ArrayBuffer) => {
-  const bytes = typeof value === 'string' ? new TextEncoder().encode(value) : value
-  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (x) =>
-    x.toString(16).padStart(2, '0'),
-  ).join('')
-}
-const options = (c: Ctx, maxAge: number) => ({
-  httpOnly: true,
-  secure: new URL(c.req.url).protocol === 'https:',
-  sameSite: 'Lax' as const,
-  path: '/',
-  maxAge,
-})
-async function admin(c: Ctx) {
-  const cookie = getCookie(c, 'ht_owner')
-  if (!cookie) return false
-  const row = await c.env.DB.prepare(
-    'SELECT 1 FROM sessions WHERE digest=? AND expires>unixepoch()',
-  )
-    .bind(await digest(cookie))
-    .first()
-  return Boolean(row)
-}
+import { admin, options, digest, authRoutes } from './auth'
+const app = new Hono<{ Bindings: Bindings }>().basePath('/api')
 app.use('*', async (c, next) => {
   c.header('Cache-Control', 'private, no-store')
   c.header('X-Content-Type-Options', 'nosniff')
   c.header('Referrer-Policy', 'no-referrer')
-  if (!c.env.ADMIN_PASSWORD || c.env.ADMIN_PASSWORD.length < 16)
-    return c.json({ error: '请先配置厨房密码' }, 503)
+  const url = new URL(c.req.url)
+  if (
+    c.env.APP_ORIGIN
+      ? url.origin !== c.env.APP_ORIGIN
+      : !['localhost', '127.0.0.1'].includes(url.hostname)
+  )
+    return c.notFound()
   if (c.req.method !== 'GET' && c.req.header('Origin') !== new URL(c.req.url).origin)
     return c.json({ error: '请求来源无效' }, 403)
   await next()
@@ -51,33 +34,7 @@ app.onError((err, c) => {
   console.error('HomeTable request failed', err.name)
   return c.json({ error: '服务暂时无法保存，请稍后重试' }, 500)
 })
-app.post('/login', async (c) => {
-  const db = c.env.DB
-  const client = await digest(c.req.header('CF-Connecting-IP') ?? 'local')
-  const row = await db
-    .prepare(
-      'INSERT INTO login_limits VALUES(?,1,unixepoch()+300) ON CONFLICT(client) DO UPDATE SET attempts=CASE WHEN expires<=unixepoch() THEN 1 ELSE attempts+1 END,expires=CASE WHEN expires<=unixepoch() THEN unixepoch()+300 ELSE expires END RETURNING attempts',
-    )
-    .bind(client)
-    .first<{ attempts: number }>()
-  if (!row || row.attempts > 10) return c.json({ error: '尝试过多，请五分钟后再试' }, 429)
-  const password = (await c.req.json<{ password?: unknown }>())?.password
-  const hash = (s: string) => crypto.subtle.digest('SHA-256', new TextEncoder().encode(s))
-  if (
-    typeof password !== 'string' ||
-    !crypto.subtle.timingSafeEqual(await hash(password), await hash(c.env.ADMIN_PASSWORD))
-  )
-    return c.json({ error: '厨房密码不正确' }, 401)
-  const secret = crypto.randomUUID() + crypto.randomUUID()
-  const ttl = 7 * 86400
-  await db.batch([
-    db.prepare('DELETE FROM login_limits WHERE client=? OR expires<=unixepoch()').bind(client),
-    db.prepare('DELETE FROM sessions WHERE expires<=unixepoch()'),
-    db.prepare('INSERT INTO sessions VALUES(?,unixepoch()+?)').bind(await digest(secret), ttl),
-  ])
-  setCookie(c, 'ht_owner', secret, options(c, ttl))
-  return c.json({ ok: true })
-})
+authRoutes(app)
 app.post('/logout', async (c) => {
   await c.env.DB.prepare('DELETE FROM sessions WHERE digest=?')
     .bind(await digest(getCookie(c, 'ht_owner') ?? ''))
@@ -142,10 +99,27 @@ app.post('/owner/unused-photos', async (c) => {
       used.add(photo.url)
       if (photo.source) used.add(photo.source)
     }
+  if (data.avatar) used.add(data.avatar)
   const unused = keys.filter((key) => !used.has('/api/media/' + key))
   if (remove === true)
     for (let i = 0; i < unused.length; i += 100) await c.env.PHOTOS.delete(unused.slice(i, i + 100))
   return c.json({ count: unused.length })
+})
+app.get('/menu', async (c) => {
+  const db = c.env.DB
+  const [head, rows] = await db.batch<Record<string, string>>([
+    db.prepare('SELECT profile FROM kitchen WHERE id=1'),
+    db.prepare(
+      "SELECT data FROM recipes WHERE json_type(data,'$.published')='true' ORDER BY json_extract(data,'$.createdAt') DESC",
+    ),
+  ])
+  const profile = JSON.parse(String(head.results[0].profile)) as Pick<Store, 'host' | 'avatar'>
+  return c.json(
+    publicMenu(
+      profile,
+      rows.results.map((r) => JSON.parse(String(r.data)) as Recipe),
+    ),
+  )
 })
 app.get('/media/:key', async (c) => {
   const key = c.req.param('key')
@@ -165,7 +139,15 @@ app.get('/media/:key', async (c) => {
       .bind(token, url)
       .first()
     if (!allowed) return c.notFound()
-  } else if (!(await admin(c))) return c.notFound()
+  } else if (!(await admin(c))) {
+    const visible = await c.env.DB.prepare(
+      `SELECT 1 FROM kitchen WHERE json_extract(profile,'$.avatar')=?1
+ UNION ALL SELECT 1 FROM recipes WHERE json_type(data,'$.published')='true' AND json_extract(data,'$.photos[0].url')=?1 LIMIT 1`,
+    )
+      .bind(url)
+      .first()
+    if (!visible) return c.notFound()
+  }
   const photo = await c.env.PHOTOS.get(key)
   if (!photo) return c.notFound()
   c.header('Content-Type', photo.httpMetadata?.contentType ?? 'application/octet-stream')

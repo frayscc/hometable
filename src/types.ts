@@ -22,6 +22,7 @@ export interface Recipe {
   notes: string
   time: string
   difficulty: string
+  published?: boolean
   favorite: boolean
   createdAt: string
 }
@@ -62,6 +63,7 @@ export interface Store {
   orders: Order[]
   categories: string[]
   tags: string[]
+  avatar?: string
   host: string
   guests: Record<string, GuestState>
 }

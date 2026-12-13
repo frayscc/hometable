@@ -23,7 +23,7 @@ export async function localPhoto(file: File) {
   return (await prepareImage(file)).url
 }
 
-export async function prepareImage(file: File) {
+export async function prepareImage(file: File, avatar = false) {
   if (!file.type.startsWith('image/')) throw new Error('请选择图片文件')
   if (file.size > 20 * 1024 * 1024) throw new Error('单张图片请小于 20MB')
   const source = URL.createObjectURL(file)
@@ -31,6 +31,25 @@ export async function prepareImage(file: File) {
     const img = new Image()
     img.src = source
     await img.decode()
+    if (avatar) {
+      const edge = Math.min(img.width, img.height)
+      const canvas = document.createElement('canvas')
+      canvas.width = canvas.height = Math.min(edge, 384)
+      canvas
+        .getContext('2d')!
+        .drawImage(
+          img,
+          (img.width - edge) / 2,
+          (img.height - edge) / 2,
+          edge,
+          edge,
+          0,
+          0,
+          canvas.width,
+          canvas.height,
+        )
+      return { url: encode(canvas), needsCrop: false }
+    }
     const scale = Math.min(1, 1600 / Math.max(img.width, img.height))
     const c = document.createElement('canvas')
     c.width = Math.max(1, Math.round(img.width * scale))

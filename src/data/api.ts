@@ -28,6 +28,7 @@ export async function mapPhotos(store: Store, convert: (src: string) => Promise<
     if (!cache.has(src)) cache.set(src, await convert(src))
     return cache.get(src)!
   }
+  if (store.avatar) store.avatar = await transform(store.avatar)
   for (const r of store.recipes)
     for (const p of r.photos) {
       p.url = await transform(p.url)
@@ -53,6 +54,7 @@ export async function persist(store: Store, revision: number, restore = false) {
     recipes,
     feasts,
     host,
+    avatar: next.avatar,
     tags,
     categories,
     restoreOrders: restore ? next.orders : undefined,

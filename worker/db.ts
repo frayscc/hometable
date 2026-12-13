@@ -4,8 +4,13 @@ import { desc, sql, eq, and } from 'drizzle-orm'
 import { z } from 'zod'
 import type { Feast, Order, Recipe, Store } from '../src/types'
 
-export type Bindings = { DB: D1Database; PHOTOS: R2Bucket; ADMIN_PASSWORD: string }
-type Profile = Pick<Store, 'host' | 'categories' | 'tags'>
+export type Bindings = {
+  DB: D1Database
+  PHOTOS: R2Bucket
+  ADMIN_PASSWORD?: string
+  APP_ORIGIN?: string
+}
+type Profile = Pick<Store, 'avatar' | 'host' | 'categories' | 'tags'>
 const kitchen = sqliteTable('kitchen', {
   id: integer().primaryKey(),
   revision: integer().notNull(),
@@ -63,6 +68,7 @@ const recipe = z.object({
   notes: memo,
   time: z.string().max(50),
   difficulty: z.string().max(50),
+  published: z.boolean().optional(),
   favorite: z.boolean(),
   createdAt: date,
 })
@@ -88,6 +94,7 @@ export const selection = z.object({
 const order = selection.extend({ id, visitorId: id, feastId: id, updatedAt: date })
 export const payload = z.object({
   revision: z.int().nonnegative(),
+  avatar: image.optional(),
   host: z.string().trim().min(1).max(20),
   categories: z.array(label),
   tags: z.array(label),
@@ -127,12 +134,10 @@ export async function save(binding: D1Database, input: z.infer<typeof payload>) 
   if (current.revision !== revision || (restoreOrders && revision !== 0)) return false
   const db = drizzle(binding)
   // Deliberately violate the revision CHECK on a stale write so D1 rolls back the entire batch.
-  const guard = db
-    .update(kitchen)
-    .set({
-      profile: { host, categories, tags },
-      revision: sql`CASE WHEN revision=${revision} THEN revision+1 ELSE -1 END`,
-    })
+  const guard = db.update(kitchen).set({
+    profile: { host, avatar: input.avatar, categories, tags },
+    revision: sql`CASE WHEN revision=${revision} THEN revision+1 ELSE -1 END`,
+  })
   const next = new Map(input.recipes.map((r) => [r.id, r]))
   const old = new Map(current.recipes.map((r) => [r.id, r]))
   const previous = new Map(current.feasts.map((f) => [f.id, f]))
@@ -168,15 +173,13 @@ export async function save(binding: D1Database, input: z.infer<typeof payload>) 
   }
   for (const data of restoreOrders ?? [])
     writes.push(
-      db
-        .insert(orders)
-        .values({
-          id: data.id,
-          feastId: data.feastId,
-          visitor: data.visitorId,
-          updated: data.updatedAt,
-          data,
-        }),
+      db.insert(orders).values({
+        id: data.id,
+        feastId: data.feastId,
+        visitor: data.visitorId,
+        updated: data.updatedAt,
+        data,
+      }),
     )
   try {
     await db.batch([guard, ...writes])
