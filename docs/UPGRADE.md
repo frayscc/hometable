@@ -9,6 +9,14 @@
 5. 用无痕窗口验证首页，用已有密钥登录设置，打开一条原有邀请和历史照片。关闭一条测试邀请后确认旧媒体地址不可访问。验证后再按需点「优化旧照片」，每批处理最多 10 个不同的旧媒体地址，可重复执行。新图会增加 R2 用量。全过程保留旧 URL、裁剪源与取景参数，失败不覆盖已保存快照。中断可能留下未引用对象，可在超过七天后用原有闲置照片工具检查。
 6. 出现异常时从版本历史切回原版本。回滚 Worker 不回滚 D1 或 R2。旧版保存可能丢弃新字段，回滚期间避免编辑，保留备份和全部图片。
 
+## 只重建原项目的 Worker
+
+如果只想更新版本，可直接在原 Worker 的版本历史中发布候选版本。删除再建会产生停机时间。确需重建时，先完成上述备份，记下旧绑定和构建设置，仅删除 Worker，保留 D1、R2 和原域名的管理权。
+
+在同一账户创建同名 Worker，连接原 GitHub 仓库的 main 分支。核对 `wrangler.production.jsonc` 中的名称、数据库 ID、私有桶名和正式域名。构建命令使用 `npm run build:production`。首次手动部署使用 `npx wrangler deploy --config wrangler.production.jsonc`，此命令会直接发布并配置域名。完成后立即将后续部署命令改回 `npm run cf:upload`。如果同名域名绑定仍在，先检查归属，避免覆盖其他服务。
+
+确认 DB、PHOTOS 和 APP_ORIGIN 均与原配置一致，使用原域名打开设置并用已有密钥登录。若意外出现初始化页面，先检查数据库绑定，不要重新认领。
+
 ## 独立仓库后续发布
 
 首次部署成功后，针对自己的主分支设置构建命令 `npm run build` 和部署命令 `npx wrangler versions upload --config wrangler.jsonc --keep-vars`。关闭不需要的预览分支。普通推送生成候选版本，手动确认后上线。不要使用原项目专属的 `cf:upload`。更新上游时保留自己仓库的资源 ID、桶名、域名变量和绑定。参见 [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/)。

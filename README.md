@@ -11,7 +11,7 @@
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/frayscc/hometable)
 
-按钮读取上游默认分支。**VNext 合并前**，请仅在包含本分支代码的独立仓库测试，替换按钮链接的 `url` 为自己的仓库地址。已有厨房请先读[升级指南](docs/UPGRADE.md)，不要重新点按钮创建另一套餐桌。
+按钮从上游默认分支创建独立厨房。已有厨房请先读[升级与重建指南](docs/UPGRADE.md)，保留现有 D1、私有 R2 和正式域名。
 
 ## 第一次部署
 
