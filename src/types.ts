@@ -1,0 +1,67 @@
+export interface Framing {
+  x: number
+  y: number
+  zoom: number
+}
+export interface Photo {
+  source?: string
+  framing?: Framing
+  id: string
+  url: string
+  position?: string
+}
+export interface Recipe {
+  id: string
+  name: string
+  intro: string
+  category: string
+  tags: string[]
+  photos: Photo[]
+  ingredients: string
+  method: string
+  notes: string
+  time: string
+  difficulty: string
+  favorite: boolean
+  createdAt: string
+}
+export interface Feast {
+  id: string
+  name: string
+  welcome: string
+  date: string
+  deadline: string
+  cover: string
+  recipeIds: string[]
+  max: number
+  allowEdit: boolean
+  token: string
+  status: 'open' | 'closed' | 'ended'
+  finalMenu: Record<string, number>
+}
+export interface Order {
+  id: string
+  feastId: string
+  visitorId: string
+  nickname: string
+  recipeIds: string[]
+  note: string
+  updatedAt: string
+}
+export interface GuestState {
+  visitorId: string
+  nickname: string
+  recipeIds: string[]
+  note: string
+  submitted: boolean
+}
+export interface Store {
+  version: number
+  recipes: Recipe[]
+  feasts: Feast[]
+  orders: Order[]
+  categories: string[]
+  tags: string[]
+  host: string
+  guests: Record<string, GuestState>
+}

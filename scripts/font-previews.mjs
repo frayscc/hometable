@@ -1,0 +1,5 @@
+import {chromium} from '@playwright/test'
+const browser=await chromium.launch();const page=await browser.newPage({viewport:{width:1600,height:1400},deviceScaleFactor:1.5});
+await page.goto('http://localhost:5173/font-preview/index.html');await page.evaluate(()=>document.fonts.ready);console.log(await page.evaluate(()=>({wenkai:document.fonts.check('20px PreviewWenKai'),ma:document.fonts.check('20px PreviewMa')})));await page.screenshot({path:'artifacts/font-comparison.png',fullPage:true});
+for(const [key,font] of [['a','"LXGW WenKai"'],['b','"Kaiti SC"'],['c','PreviewMa'],['d','"Yuanti SC"']]){await page.goto('http://localhost:5173/');await page.setViewportSize({width:1440,height:1080});await page.addStyleTag({content:`@font-face{font-family:PreviewMa;src:url('/font-preview/mashan.ttf')} :root{--serif:${font},serif} .hero-copy h1{font-weight:${key==='d'?'300':'400'}}`});await page.evaluate(()=>document.fonts.ready);await page.screenshot({path:`artifacts/font-${key}-home.png`,fullPage:false})}
+await browser.close()

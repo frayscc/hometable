@@ -1,0 +1,43 @@
+{
+  "name": "hometable",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "lint": "oxlint",
+    "preview": "npm run dev:app",
+    "test": "playwright test",
+    "format": "prettier --write src tests *.ts *.md",
+    "db:local": "wrangler d1 migrations apply hometable --local",
+    "dev:app": "node scripts/local-secret.mjs && npm run db:local && npm run build && wrangler dev --local --ip 127.0.0.1 --port 8787 --show-interactive-dev-session=false",
+    "test:app": "node scripts/local-secret.mjs && npm run build && playwright test -c integration/playwright.config.ts"
+  },
+  "dependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "drizzle-orm": "^0.45.4",
+    "hono": "^5.0.2",
+    "lucide-react": "^1.91.0",
+    "qrcode": "^1.5.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.7",
+    "tailwindcss": "^4.3.5",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261210.1",
+    "@playwright/test": "^1.66.0",
+    "@types/node": "^26.6.6",
+    "@types/qrcode": "^1.5.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "oxlint": "^1.94.0",
+    "prettier": "^3.10.2",
+    "typescript": "~7.0.2",
+    "vite": "^8.4.0",
+    "wrangler": "^4.173.1"
+  }
+}

@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 270 240" fill="none">
+  <defs>
+    <linearGradient id="wash" x1="0" x2="1" y1="0" y2="1">
+      <stop stop-color="#293e2a"/><stop offset=".56" stop-color="#67734e"/><stop offset="1" stop-color="#979969"/>
+    </linearGradient>
+    <filter id="paper" x="-6%" y="-6%" width="112%" height="112%">
+      <feTurbulence type="fractalNoise" baseFrequency=".42" numOctaves="3" result="grain"/>
+      <feDisplacementMap in="SourceGraphic" in2="grain" scale="2.4"/>
+    </filter>
+    <path id="stroke" d="M0 0C17 -4 34 -6 57 -2Q79 2 103 0C63 14 35 12 0 0Z"/>
+  </defs>
+  <g filter="url(#paper)">
+    <g stroke="#596445" stroke-linecap="round">
+      <path d="M284 215Q222 166 206 139L208 135Q180 102 174 81L175 78Q163 48 163 30" stroke-width="2.8"/>
+      <path d="M201 139l10 -5m-41 -52l9 -3" stroke-width="4"/>
+      <path d="M210 138Q170 132 139 108Q121 94 78 87M177 82Q156 57 94 45M207 136Q211 92 237 56M245 178Q192 157 112 182" stroke-width="1.6"/>
+      <path d="M141 110Q114 94 67 119M233 171Q186 148 163 114M174 79Q176 60 199 27M176 166Q138 162 95 145"/>
+    </g>
+    <g fill="url(#wash)">
+      <use href="#stroke" transform="translate(166 49) rotate(-105) scale(.53 .55)" opacity=".48"/>
+      <use href="#stroke" transform="translate(178 69) rotate(-57) scale(.77 .8)" opacity=".85"/>
+      <use href="#stroke" transform="translate(148 60) rotate(205) scale(.9 .78)" opacity=".61"/>
+      <use href="#stroke" transform="translate(143 58) rotate(171) scale(.69 .68)" opacity=".92"/>
+      <use href="#stroke" transform="translate(217 98) rotate(-74) scale(.89 .76)" opacity=".45"/>
+      <use href="#stroke" transform="translate(222 87) rotate(-39) scale(.91 .88)" opacity=".83"/>
+      <use href="#stroke" transform="translate(207 138) rotate(-22) scale(.95 .75)" opacity=".65"/>
+      <use href="#stroke" transform="translate(151 116) rotate(196) scale(.93 .86)" opacity=".69"/>
+      <use href="#stroke" transform="translate(100 107) rotate(161) scale(.94 .85)" opacity=".62"/>
+      <use href="#stroke" transform="translate(115 105) rotate(134) scale(.68 .74)" opacity=".84"/>
+      <use href="#stroke" transform="translate(187 132) rotate(151) scale(.96 .98)" opacity=".91"/>
+      <use href="#stroke" transform="translate(171 168) rotate(188) scale(.83 .61)" opacity=".52"/>
+      <use href="#stroke" transform="translate(138 174) rotate(155) scale(1.18 .96)" opacity=".89"/>
+      <use href="#stroke" transform="translate(162 170) rotate(132) scale(.97 .76)" opacity=".56"/>
+      <use href="#stroke" transform="translate(211 169) rotate(117) scale(.86 .9)" opacity=".83"/>
+      <use href="#stroke" transform="translate(238 180) rotate(77) scale(.81 .91)" opacity=".51"/>
+    </g>
+  </g>
+</svg>

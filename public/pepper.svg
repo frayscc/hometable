@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 250">
+<defs>
+<filter id="ink" x="-15%" y="-15%" width="130%" height="130%">
+<feTurbulence type="fractalNoise" baseFrequency=".25" numOctaves="3" result="n"/>
+<feDisplacementMap in="SourceGraphic" in2="n" scale="3"/>
+</filter>
+<g id="leaf">
+<path fill="currentColor" d="M0 0Q-18-11-11-41Q-5-64-8-82C6-59 25-27 0 0"/>
+<path fill="#fffae3" opacity=".7" d="M0 0Q4-32-7-75Q2-32 0 0"/>
+</g>
+</defs>
+<g filter="url(#ink)">
+<path fill="none" stroke="#636642" stroke-width="2" d="M245 30Q214 61 158 96T105 143M210 58Q193 52 183 42M169 90Q176 119 163 140M153 98Q106 86 76 119M131 111Q121 92 121 77"/>
+<use href="#leaf" transform="translate(188 71) rotate(-52) scale(1.15 1.25)" color="#727b52"/>
+<use href="#leaf" transform="translate(208 60) rotate(-15) scale(.85)" color="#98a07d"/>
+<use href="#leaf" transform="translate(167 89) rotate(128) scale(1.2 1.45)" color="#5e6b49"/>
+<use href="#leaf" transform="translate(171 88) rotate(95) scale(.7 1.18)" color="#929675"/>
+<use href="#leaf" transform="translate(126 95) rotate(-69) scale(.75 .95)" color="#a6a782"/>
+<use href="#leaf" transform="translate(125 92) rotate(-24) scale(.65 .78)" color="#7c865e"/>
+<use href="#leaf" transform="translate(92 105) rotate(-110) scale(.65 1)" color="#8c936a"/>
+<path fill="#a62e1b" d="M104 142C73 134 87 191 14 218C62 211 96 188 110 163Q120 145 104 142"/>
+<path fill="#c84a2e" d="M101 142C86 133 77 202 14 218Q69 211 101 142M166 130C148 122 153 156 143 183Q133 211 104 231Q158 209 176 154Q183 133 166 130"/>
+<path fill="#8e2619" d="M176 139Q155 205 104 231Q147 214 169 174Q181 149 176 139"/>
+<path fill="#555a32" d="M106 135L103 140Q91 139 88 151L100 145L103 151L109 148L113 155Q117 144 107 140L109 132M164 128Q152 128 152 143L161 134L164 141L170 137L178 144Q180 131 169 129L171 118"/>
+<path fill="#f6bc8c" d="M97 149Q93 150 86 166L89 164M160 143L157 166L163 143"/>
+</g></svg>

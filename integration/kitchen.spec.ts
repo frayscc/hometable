@@ -1,0 +1,211 @@
+import { test, expect, type Page } from '@playwright/test'
+import { readFileSync } from 'node:fs'
+import { createSeed } from '../src/data/seed'
+const password = readFileSync('.dev.vars', 'utf8')
+  .match(/^ADMIN_PASSWORD=(.+)$/m)![1]
+  .trim()
+async function login(p: Page) {
+  await p.goto('/')
+  await p.getByLabel('厨房密码').fill(password)
+  await p.getByText('进入厨房').click()
+  await expect(p.locator('nav').first()).toBeVisible()
+}
+test('独立会话：登录、上传、家宴、同名访客、汇总、关闭、备份和注销', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const p = page
+  p.on('pageerror', (e) => console.log('UI', e.message))
+
+  await login(p)
+  await p.goto('/settings')
+  const legacy = createSeed()
+  legacy.host = '迁移厨房'
+  const file = {
+    name: 'backup.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(legacy)),
+  }
+  await p.locator('input[type=file]').setInputFiles(file)
+  await expect(p.getByLabel('主人昵称')).toHaveValue('迁移厨房')
+  const restored = await (await p.request.get(baseURL + '/api/owner/kitchen')).json()
+  expect(restored.recipes.length).toBe(26)
+  expect(restored.orders.length).toBe(8)
+  expect(restored.feasts[0].token).not.toEqual('saturday-table')
+  await p.locator('input[type=file]').setInputFiles(file)
+  await expect(p.getByText('只能将 HomeTable 备份导入尚未写入的厨房。')).toBeVisible()
+  await p.goto('/recipes/new')
+  await p.getByLabel('菜名（必填）').fill('试菜')
+  await p.getByLabel('个人心得').fill('仅主人可见的笔记')
+  await p.locator('input[type=file]').setInputFiles('public/demo/52945.jpg')
+  await p.getByText('保存取景', { exact: true }).click()
+  await p.getByRole('button', { name: '保存手记', exact: true }).click()
+  const img = p.locator('.cover-button img')
+  await expect(img).toHaveAttribute('src', /^\/api\/media\//)
+  const url = (await img.getAttribute('src'))!
+  await p.reload()
+  await expect(img).toHaveJSProperty('naturalWidth', 700)
+  await p.goto('/feasts/new')
+  await p.getByPlaceholder('比如：周六，来家里吃饭').fill('周末见')
+  await p.locator('.dish-picker button').first().click()
+  await p.getByRole('button', { name: '准备邀请函' }).click()
+  const link = await p.getByRole('textbox', { name: '邀请链接', exact: true }).inputValue()
+  const owner = p.url().split('?')[0]
+  const guests = await Promise.all([browser.newPage(), browser.newPage()])
+  const api = link.replace('/invite/', '/api/invite/')
+  for (const [i, g] of guests.entries()) {
+    await g.goto(link)
+    expect((await g.request.get(baseURL + '/api/owner/kitchen')).status()).toBe(401)
+    expect((await g.request.get(baseURL + url)).status()).toBe(404)
+    const data = await (await g.request.get(api)).text()
+    expect(data).not.toContain('仅主人可见')
+    expect(data).not.toContain('朋友0的备注')
+    await g.getByLabel('你的昵称').fill('小林')
+    await g.getByText('开始点菜').click()
+    await expect(g.locator('.guest-dish-photo img')).toHaveJSProperty('naturalWidth', 700)
+    await g.getByLabel('选择试菜', { exact: true }).click()
+    await g.reload()
+    await expect(g.locator('.selected-count')).toHaveText('1')
+    await g.getByText('选好了，下一步').click()
+    await g.locator('textarea').fill('朋友' + i + '的备注')
+    await g.getByText('就这些，告诉主人').click()
+    await expect(g.getByText('点好啦，等你来吃饭。')).toBeVisible()
+    await g.reload()
+    await expect(g.getByText('小叮嘱：朋友' + i + '的备注')).toBeVisible()
+  }
+  await p.goto(owner)
+  await expect(p.locator('.friend-order')).toHaveCount(2)
+  await p.getByText('按菜品汇总').click()
+  await p.getByText('准备做', { exact: true }).click()
+  await p.getByText('最终家宴菜单').click()
+  await p.getByLabel('增加试菜份数').click()
+  await expect(p.getByText('2 份')).toBeVisible()
+  await p.reload()
+  await p.getByText('最终家宴菜单').click()
+  await expect(p.getByText('2 份')).toBeVisible()
+  await p.getByRole('button', { name: '邀请朋友', exact: true }).click()
+  await p.getByText('重新生成链接').click()
+  await p.getByRole('button', { name: '确认', exact: true }).click()
+  const address = p.getByRole('textbox', { name: '邀请链接', exact: true })
+  await expect(address).not.toHaveValue(link)
+  const newInvite = await address.inputValue()
+  await guests[0].goto(link)
+  await expect(guests[0].getByText('这封邀请，暂时找不到了。')).toBeVisible()
+  await guests[0].goto(newInvite)
+  await expect(guests[0].getByLabel('你的昵称')).toHaveValue('小林')
+  await p.getByRole('button', { name: '关闭邀请链接', exact: true }).click()
+  await p.getByRole('button', { name: '确认', exact: true }).click()
+  await expect(p.getByText('邀请状态已更新')).toBeVisible()
+  const guest = guests[0]
+  await guest.goto(newInvite)
+  await expect(guest.getByText('这次家宴的点菜时间已经结束。')).toBeVisible()
+  expect(
+    (
+      await guest.request.post(newInvite.replace('/invite/', '/api/invite/') + '/orders', {
+        headers: { Origin: baseURL! },
+        data: { nickname: '林', recipeIds: ['r1'], note: '' },
+      })
+    ).status(),
+  ).toBe(409)
+  await p.goto('/settings')
+  const dl = p.waitForEvent('download')
+  await p.getByText('导出备份').click()
+  const backup = JSON.parse(readFileSync(await (await dl).path(), 'utf8'))
+  expect(backup.recipes[0].photos[0].url).toMatch(/^data:image/)
+  expect(backup.orders.length).toBe(10)
+  await p.getByText('检查闲置照片').click()
+  await expect(p.getByText('没有可清理的照片')).toBeVisible()
+  await p.getByText('退出登录').click()
+  await expect(p.getByText('进入厨房')).toBeVisible()
+  for (const g of guests) await g.close()
+})
+
+test('服务端限制、有效期、版本冲突及访客隔离', async ({ page, baseURL, browser }) => {
+  await login(page)
+  const headers = { Origin: baseURL! }
+  const api = baseURL + '/api'
+  const admin = api + '/owner/kitchen'
+  const data = await (await page.request.get(admin)).json()
+  const seed = createSeed()
+  const feast = {
+    ...seed.feasts[0],
+    id: crypto.randomUUID(),
+    token: crypto.randomUUID(),
+    date: '',
+    deadline: new Date(Date.now() + 3600000).toISOString(),
+    max: 1,
+    recipeIds: ['r1', 'r2'],
+    allowEdit: false,
+  }
+  data.feasts.unshift(feast)
+  if (!data.recipes.some((r: { id: string }) => r.id === 'r1')) data.recipes.push(...seed.recipes)
+  const save = () => page.request.put(admin, { data, headers })
+  const first = await save()
+  expect(first.ok()).toBeTruthy()
+  expect((await save()).status()).toBe(409)
+  data.revision = (await first.json()).revision
+  const guest = await browser.newPage()
+  const link = api + '/invite/' + feast.token
+  const invitation = await (await guest.request.get(link)).json()
+  expect(invitation.recipes.length).toBe(2)
+  expect(invitation.recipes[0]).not.toHaveProperty('method')
+  const send = (recipeIds: string[]) =>
+    guest.request.post(link + '/orders', { headers, data: { recipeIds, note: '', nickname: '林' } })
+  expect((await send(['r2', 'r2'])).status()).toBe(400)
+  expect((await send(['r1', 'r2'])).status()).toBe(409)
+  expect((await send(['r3'])).status()).toBe(409)
+  expect((await send(['r1'])).status()).toBe(200)
+  expect((await send(['r2'])).status()).toBe(409)
+  feast.allowEdit = true
+  const modified = await save()
+  expect(modified.status()).toBe(200)
+  data.revision = (await modified.json()).revision
+  expect((await send(['r2'])).status()).toBe(200)
+  feast.deadline = new Date(Date.now() - 3600000).toISOString()
+  expect((await save()).status()).toBe(200)
+  expect((await send(['r1'])).status()).toBe(409)
+  expect((await (await guest.request.get(link)).json()).recipes).toEqual([])
+  const snapshot = await (await page.request.get(admin)).json()
+  const orders = snapshot.orders.filter((o: { feastId: string }) => o.feastId === feast.id)
+  expect(orders.length).toBe(1)
+  expect(orders[0].recipeIds).toEqual(['r2'])
+  await guest.close()
+})
+
+test('透明照片通过 R2 保存，重新取景后保留透明边角', async ({ page }) => {
+  await login(page)
+  await page.goto('/recipes/new')
+  await page.getByLabel('菜名（必填）').fill('透明封面')
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 640
+    canvas.height = 480
+    const ctx = canvas.getContext('2d')!
+    ctx.fillStyle = '#ce7735'
+    ctx.beginPath()
+    ctx.arc(320, 240, 215, 0, Math.PI * 2)
+    ctx.fill()
+    return canvas.toDataURL().split(',')[1]
+  })
+  await page
+    .locator('input[type=file]')
+    .setInputFiles({ name: 'plate.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') })
+  await page.getByRole('button', { name: '保存手记', exact: true }).click()
+  const img = page.locator('.cover-button .plate')
+  await expect(img).toHaveAttribute('src', /^\/api\/media\/.+\.webp$/)
+  await page.getByText('编辑手记').click()
+  await page.getByLabel('裁剪封面').click()
+  await page.getByRole('button', { name: '放大', exact: true }).click()
+  await page.getByText('保存取景', { exact: true }).click()
+  await page.getByRole('button', { name: '保存手记', exact: true }).click()
+  await expect(img).toHaveJSProperty('naturalWidth', 580)
+  await page.reload()
+  const alpha = await img.evaluate(async (im: HTMLImageElement) => {
+    await im.decode()
+    const ctx = document.createElement('canvas').getContext('2d')!
+    ctx.drawImage(im, 0, 0, 100, 75)
+    return [ctx.getImageData(1, 1, 1, 1).data[3], ctx.getImageData(50, 38, 1, 1).data[3]]
+  })
+  expect(alpha).toEqual([0, 255])
+})
