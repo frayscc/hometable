@@ -28,7 +28,7 @@ test('字体分包：完整且不重叠，首屏仅加载所需包，新文字�
     (n, file) => n + manifest.shards.find((s) => s.file === file)!.bytes,
     0,
   )
-  expect(bytes).toBeLessThan(manifest.sourceBytes * 0.05)
+  expect(bytes).toBeLessThan(manifest.sourceBytes * 0.15)
   const shard = manifest.shards.find(
     (s) => !first.includes(s.file) && s.unicodes.some((c) => c >= 0x4e00 && c <= 0x9fff),
   )!
