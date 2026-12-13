@@ -8,8 +8,7 @@ services:
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
-    ports:
-      - "127.0.0.1:8787:8787"
+    networks: [npm]
     environment:
       APP_ORIGIN: "https://kitchen.example.com"
       ADMIN_PASSWORD: "" # 首次启动前填随机密码，认领后清空并重建容器
@@ -17,7 +16,8 @@ services:
       PORT: "8787"
       DATA_DIR: /data
     volumes:
-      - kitchen:/data
+      - ./data:/data
 
-volumes:
-  kitchen:
+networks:
+  npm:
+    external: true

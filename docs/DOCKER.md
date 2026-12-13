@@ -2,18 +2,27 @@
 
 适合一台 Linux VPS、一个厨房、一个容器。准备好 Docker Engine、Compose v2 和一个指向 VPS 的域名。本文示例使用 `kitchen.example.com`，请全部替换。先确定长期使用的域名，再注册通行密钥。原有 [Cloudflare 部署](../README.md) 可以独立运行。
 
-## Docker Hub 快速部署（新厨房）
+## Docker Hub 快速部署（已有 Nginx Proxy Manager）
 
-只需下载 [compose.hub.yml](../compose.hub.yml)，把 APP_ORIGIN 改为正式 HTTPS 地址，ADMIN_PASSWORD 填入至少 24 位随机字母数字。文件内含密码，请限制读取权限，不要提交到 Git。可直接粘贴到面板的 Compose 编辑器，或在 VPS 上执行以下命令。
+下载 [compose.hub.yml](../compose.hub.yml)，无需构建。确保 Nginx Proxy Manager 已加入名为 `npm` 的 Docker 网络。HomeTable 只接入该网络，不发布宿主机端口。仅允许可信容器加入这个网络。
+
+在 Compose 文件所在目录准备 `./data`，服务以 UID 1000 运行。已有旧版 kitchen 命名卷时，先停服并备份，将卷中所有内容复制到空的 `./data` 并确认文件属主为 1000:1000，保留旧卷直到核验完成。更改挂载不会自动迁移数据。
+
+```sh
+docker network inspect npm
+mkdir -p ./data
+sudo chown 1000:1000 ./data
+sudo chmod 700 ./data
+```
+
+将 APP_ORIGIN 改为正式 HTTPS 地址，新厨房的 ADMIN_PASSWORD 填入至少 24 位随机字母数字。文件内含密码，请限制读取权限，不要提交到 Git。
 
 ```sh
 docker compose -f compose.hub.yml up -d --pull always
 docker compose -f compose.hub.yml ps
 ```
 
-按下文第 2、3 节配置宿主机反代并认领厨房。完成后清空 ADMIN_PASSWORD，重新运行 up 命令。此方案用 Compose 项目下的 kitchen 命名卷保存数据库和照片，更新时保持项目名和目录不变。不要执行 `down -v`。备份时先停服，用 `docker volume inspect` 确认卷挂载位置并备份完整内容。下文第 4 节的 ./data 备份命令只适用于目录挂载。
-
-已有 ./data 部署只需把 .env.docker 中的 HOMETABLE_IMAGE 改为 `frayscc/hometable:latest`，沿用原来的 Compose 文件与挂载。直接改用新命名卷会看到空厨房。
+在 Nginx Proxy Manager 添加 Proxy Host，域名填正式域名，Scheme 选 `http`，Forward Hostname / IP 填 `hometable`，Forward Port 填 `8787`。申请或选择 SSL 证书，启用 Force SSL，关闭缓存。确保代理传递原始 Host、HTTPS 协议和真实来源 IP，上传限制至少 8 MB。按第 3 节认领厨房，清空 ADMIN_PASSWORD 后重新运行 up 命令。备份与更新按第 4 节操作，将命令里的 `--env-file .env.docker` 换成 `-f compose.hub.yml`。
 
 ## 1. 使用宿主机目录和环境文件部署
 
