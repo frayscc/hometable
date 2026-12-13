@@ -17,6 +17,8 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    env:
+      HAS_TOKEN: ${{ secrets.DOCKERHUB_TOKEN != '' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -54,3 +56,31 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+      # Keep GHCR publishing independent when a fork has no Docker Hub credentials.
+      - name: Log in to Docker Hub
+        id: hub
+        if: env.HAS_TOKEN == 'true'
+        uses: docker/login-action@v4
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME || github.repository_owner }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Docker Hub tags
+        if: steps.hub.outcome == 'success'
+        id: hub-meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ vars.DOCKERHUB_USERNAME || github.repository_owner }}/hometable
+          flavor: latest=false
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=ref,event=tag
+            type=sha,format=long
+      - name: Publish to Docker Hub
+        if: steps.hub.outcome == 'success'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.hub-meta.outputs.tags }}
+          labels: ${{ steps.hub-meta.outputs.labels }}

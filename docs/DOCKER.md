@@ -2,7 +2,20 @@
 
 适合一台 Linux VPS、一个厨房、一个容器。准备好 Docker Engine、Compose v2 和一个指向 VPS 的域名。本文示例使用 `kitchen.example.com`，请全部替换。先确定长期使用的域名，再注册通行密钥。原有 [Cloudflare 部署](../README.md) 可以独立运行。
 
-## 1. 准备数据和配置
+## Docker Hub 快速部署（新厨房）
+
+只需下载 [compose.hub.yml](../compose.hub.yml)，把 APP_ORIGIN 改为正式 HTTPS 地址，ADMIN_PASSWORD 填入至少 24 位随机字母数字。文件内含密码，请限制读取权限，不要提交到 Git。可直接粘贴到面板的 Compose 编辑器，或在 VPS 上执行以下命令。
+
+```sh
+docker compose -f compose.hub.yml up -d --pull always
+docker compose -f compose.hub.yml ps
+```
+
+按下文第 2、3 节配置宿主机反代并认领厨房。完成后清空 ADMIN_PASSWORD，重新运行 up 命令。此方案用 Compose 项目下的 kitchen 命名卷保存数据库和照片，更新时保持项目名和目录不变。不要执行 `down -v`。备份时先停服，用 `docker volume inspect` 确认卷挂载位置并备份完整内容。下文第 4 节的 ./data 备份命令只适用于目录挂载。
+
+已有 ./data 部署只需把 .env.docker 中的 HOMETABLE_IMAGE 改为 `frayscc/hometable:latest`，沿用原来的 Compose 文件与挂载。直接改用新命名卷会看到空厨房。
+
+## 1. 使用宿主机目录和环境文件部署
 
 在 VPS 上创建专用目录。将同一版本的 [docker-compose.yml](../docker-compose.yml) 和 [.env.docker.example](../.env.docker.example) 放进去。使用预构建镜像无需安装 Node 或下载源代码。
 
@@ -111,3 +124,10 @@ docker compose --env-file .env.docker up -d --no-build
 [工作流](../.github/workflows/docker.yml) 在 main 推送、v 开头标签或手动运行时先测试容器，再向 GHCR 推送 linux/amd64 和 linux/arm64。默认分支更新 latest，版本标签保留原名，每次另有 sha-完整提交号。使用仓库内置 GITHUB_TOKEN，需要 Packages 写权限。首次发布后检查 Packages 的可见性。Fork 用户需启用 Actions，并替换 HOMETABLE_IMAGE 中的仓库名。发布不会自动更新 VPS。参考 [GitHub 镜像发布](https://docs.github.com/en/actions/tutorials/publish-packages/publish-docker-images) 和 [Docker 多平台构建](https://docs.docker.com/build/ci/github-actions/multi-platform/)。
 
 本机回归使用 Node 24、OpenSSL、Playwright Chromium 运行 `npm run test:node`，再用 Docker 运行 `npm run test:docker`。测试使用独立临时数据，不连接线上厨房。
+
+
+### 发布到 Docker Hub
+
+在 GitHub 仓库 Settings → Secrets and variables → Actions 下，将具有目标仓库写权限的 Docker Hub 访问令牌保存为 Secret `DOCKERHUB_TOKEN`。用户名默认取 GitHub 仓库所有者，若不同则添加 Variable `DOCKERHUB_USERNAME`。确保该账号下的 hometable 仓库允许写入，并根据需要设置拉取权限。无需把发布令牌填到 VPS。
+
+推送 main、推送 v 开头标签，或在 Actions → Docker → Run workflow 手动触发。工作流先发布 GHCR，再将两个架构的镜像发布到 Docker Hub，标签规则相同。没有令牌的仓库自动跳过 Docker Hub。详见 [Docker 多仓库发布指南](https://docs.docker.com/build/ci/github-actions/push-multi-registries/)。

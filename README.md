@@ -2,7 +2,7 @@
 
 用一本中文料理手记记录做法、照片和心得。挑几道菜公开给朋友看，家宴前分享邀请链接或二维码，收齐点单后决定每道菜的份数。主人支持密码与通行密钥（Passkey）登录，访客无需账号。
 
-**自建服务器** · [Docker 部署与 Cloudflare 迁移指南](docs/DOCKER.md) · 支持 amd64 和 arm64，使用 SQLite 和本地照片目录。
+**自建服务器** · [Docker Hub 免构建 Compose](compose.hub.yml) · [Docker 部署与 Cloudflare 迁移指南](docs/DOCKER.md) · 支持 amd64 和 arm64，使用 SQLite 和本地照片目录。
 
 | 入口 | 能做什么 |
 | --- | --- |

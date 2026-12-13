@@ -1,0 +1,23 @@
+# 新装使用。修改下方域名和初始化密码后即可启动，无需源码或 .env 文件。
+services:
+  hometable:
+    image: frayscc/hometable:latest
+    restart: unless-stopped
+    init: true
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    ports:
+      - "127.0.0.1:8787:8787"
+    environment:
+      APP_ORIGIN: "https://kitchen.example.com"
+      ADMIN_PASSWORD: "" # 首次启动前填随机密码，认领后清空并重建容器
+      TRUST_PROXY: "1"
+      PORT: "8787"
+      DATA_DIR: /data
+    volumes:
+      - kitchen:/data
+
+volumes:
+  kitchen:
