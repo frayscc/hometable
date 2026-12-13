@@ -6,22 +6,23 @@
   "assets": {
     "directory": "./.local/site",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*"],
+    "run_worker_first": ["/api/*"]
   },
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "kitchen-data",
-      "database_id": "b353a3a0-719e-4b98-b271-8d4e1ecd85b5",
-    },
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
   ],
-  "r2_buckets": [{ "binding": "PHOTOS", "bucket_name": "hometable-images" }],
+  "r2_buckets": [{ "binding": "PHOTOS", "bucket_name": "kitchen-images" }],
   "workers_dev": true,
   "preview_urls": false,
   "observability": {
     "enabled": true,
     "logs": { "enabled": true, "invocation_logs": false, "head_sampling_rate": 0.05 },
-    "traces": { "enabled": false },
+    "traces": { "enabled": false }
   },
-  "dev": { "ip": "127.0.0.1", "port": 8787 },
+  "dev": { "ip": "127.0.0.1", "port": 8787 }
 }
