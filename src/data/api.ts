@@ -1,6 +1,13 @@
 import type { Store } from '../types'
 
 export const connected = import.meta.env.PROD
+export interface AuthStatus {
+  initialized: boolean
+  hasPasskey: boolean
+  passwordEnabled: boolean
+  hasPassword: boolean
+  canPasswordLogin: boolean
+}
 export class ApiError extends Error {
   status: number
   constructor(status: number, message: string) {
@@ -43,7 +50,7 @@ export async function mapPhotos(store: Store, convert: (src: string) => Promise<
     }
   for (const f of store.feasts) f.cover = await transform(f.cover)
 }
-export async function persist(store: Store, revision: number, restore = false) {
+export async function persist(store: Store, revision: number, restore = false, overwrite = false) {
   const next = structuredClone(store)
   if (
     next.recipes.some((r) => r.photos.some((p) => !p.versions && p.url.startsWith('data:'))) ||
@@ -52,28 +59,59 @@ export async function persist(store: Store, revision: number, restore = false) {
     const { optimizePhotos } = await import('./images')
     await optimizePhotos(next, false)
   }
+  let skippedDemo = 0
   await mapPhotos(next, async (src) => {
-    if (!src.startsWith('data:image/')) return src
-    const blob = await (await fetch(src)).blob()
-    return (await request<{ url: string }>('owner/photos', 'POST', blob)).url
+    if (src.startsWith('data:image/')) {
+      const blob = await (await fetch(src)).blob()
+      return (await request<{ url: string }>('owner/photos', 'POST', blob)).url
+    }
+    if (restore && src.startsWith('/demo/')) {
+      try {
+        const res = await fetch(src)
+        const type = res.headers.get('content-type') || ''
+        if (!res.ok || !type.startsWith('image/')) {
+          skippedDemo++
+          return ''
+        }
+        const blob = await res.blob()
+        return (await request<{ url: string }>('owner/photos', 'POST', blob)).url
+      } catch {
+        skippedDemo++
+        return ''
+      }
+    }
+    return src
   })
+  if (next.avatar === '') delete next.avatar
+  for (const r of next.recipes) {
+    r.photos = r.photos.filter((p) => p.url !== '')
+    for (const p of r.photos) {
+      if (p.source === '') delete p.source
+      if (p.versions && (!p.versions.thumb || !p.versions.standard)) delete p.versions
+    }
+  }
+  for (const f of next.feasts) {
+    if (f.cover === '' && f.versions) delete f.versions
+  }
   for (const feast of next.feasts) {
     if (feast.date) feast.date = new Date(feast.date).toISOString()
     feast.deadline = new Date(feast.deadline).toISOString()
     if (restore) feast.token = crypto.randomUUID()
   }
   const { recipes, feasts, host, tags, categories } = next
-  return request<Store & { revision: number }>('owner/kitchen', 'PUT', {
+  const saved = await request<Store & { revision: number }>('owner/kitchen', 'PUT', {
     revision,
     recipes,
     feasts,
     host,
-    kitchenName: next.kitchenName,
+    kitchenName: next.kitchenName?.trim() || undefined,
     avatar: next.avatar,
     tags,
     categories,
     restoreOrders: restore ? next.orders : undefined,
+    overwrite: overwrite || undefined,
   })
+  return { store: saved, skippedDemo }
 }
 
 export async function backup(store: Store) {

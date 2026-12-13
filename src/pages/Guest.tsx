@@ -20,6 +20,7 @@ import {
   uid,
   formatDate,
   refreshInvite,
+  clearGuestDraft,
 } from '../data/repository'
 import type { GuestState, Recipe } from '../types'
 import { FoodImage, Modal, Empty } from '../components/ui'
@@ -108,7 +109,7 @@ export default function Guest() {
       toast('本地保存失败，请检查浏览器存储空间。')
     }
   }
-  function enter() {
+  async function enter() {
     if (connected && g?.submitted && !rename) {
       nav(`/invite/${token}/success`)
       return
@@ -116,6 +117,36 @@ export default function Guest() {
     const name = nickname.trim()
     if (!name || name.length > 20) {
       setError('请填写 1–20 个字的昵称。')
+      return
+    }
+    if (rename && connected && g?.submitted) {
+      if (!feast!.allowEdit) {
+        setError('主人已收好菜单，这次不支持修改。')
+        return
+      }
+      if (!selectedRecipes.length) {
+        setError('请至少保留一道菜再修改昵称。')
+        return
+      }
+      if (submitting) return
+      setSubmitting(true)
+      setError('')
+      try {
+        await request('invite/' + encodeURIComponent(feast!.token) + '/orders', 'POST', {
+          nickname: name,
+          recipeIds: selectedRecipes.map((r) => r.id),
+          note: g.note || '',
+        })
+        updateGuest({ nickname: name })
+        clearGuestDraft(feast!.token)
+        setRename(false)
+        toast('昵称已更新')
+      } catch (e) {
+        if (token) void refreshInvite(token).catch(() => {})
+        setError(e instanceof Error ? e.message : '昵称更新失败，请重试。')
+      } finally {
+        setSubmitting(false)
+      }
       return
     }
     updateGuest({ nickname: name })
@@ -135,6 +166,12 @@ export default function Guest() {
   const selected = g?.recipeIds || []
   const available = store.recipes.filter((r) => feast.recipeIds.includes(r.id))
   const selectedRecipes = available.filter((r) => selected.includes(r.id))
+  const query = q.trim().toLowerCase()
+  const filteredDishes = available.filter(
+    (r) =>
+      (cat === '全部' || r.category === cat) &&
+      (!query || [r.name, r.intro].some((t) => (t || '').toLowerCase().includes(query))),
+  )
   const locked = Boolean(g?.submitted && !feast.allowEdit)
   function toggle(id: string) {
     if (locked) {
@@ -179,6 +216,7 @@ export default function Guest() {
           note: current.note,
         })
         updateGuest({ submitted: true })
+        clearGuestDraft(f!.token)
         nav(`/invite/${token}/success`)
         return
       }
@@ -230,7 +268,7 @@ export default function Guest() {
               placeholder="输入你想让我看到的昵称"
               readOnly={connected && g?.submitted}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') enter()
+                if (e.key === 'Enter') void enter()
               }}
             />
           </label>
@@ -239,7 +277,7 @@ export default function Guest() {
               {error}
             </p>
           )}
-          <button className="btn primary invite-start" onClick={enter}>
+          <button className="btn primary invite-start" onClick={() => void enter()}>
             {g?.submitted ? '看看我的点菜单' : '开始点菜'}
             <ArrowRight size={17} />
           </button>
@@ -301,6 +339,7 @@ export default function Guest() {
             disabled={connected && locked}
             onClick={() => {
               setNickname(g?.nickname || '')
+              setError('')
               setRename(true)
             }}
           >
@@ -386,48 +425,45 @@ export default function Guest() {
                 : '把想吃的都选上吧。'}
           </p>
           <div className="guest-dish-grid">
-            {available
-              .filter((r) => (cat === '全部' || r.category === cat) && r.name.includes(q))
-              .map((r) => (
-                <article key={r.id} className={selected.includes(r.id) ? 'selected' : ''}>
-                  <button
-                    className="guest-dish-photo"
-                    onClick={() => setDetail(r)}
-                    aria-label={`查看${r.name}`}
-                  >
-                    <FoodImage
-                      versions={r.photos[0]?.versions}
-                      src={r.photos[0]?.url}
-                      alt={r.name}
-                      position={r.photos[0]?.position}
-                    />
-                    {selected.includes(r.id) && (
-                      <span className="selection-badge">
-                        <Check size={14} />
-                        想吃这道
-                      </span>
-                    )}
-                  </button>
-                  <div className="guest-dish-caption">
-                    <div>
-                      <h3>
-                        <button onClick={() => setDetail(r)}>{r.name}</button>
-                      </h3>
-                    </div>
-                    <button
-                      className={`select-btn ${selected.includes(r.id) ? 'checked' : ''}`}
-                      aria-label={`${selected.includes(r.id) ? '取消' : '选择'}${r.name}`}
-                      onClick={() => toggle(r.id)}
-                      disabled={locked}
-                    >
-                      {selected.includes(r.id) ? <Check size={18} /> : <Plus size={19} />}
-                    </button>
+            {filteredDishes.map((r) => (
+              <article key={r.id} className={selected.includes(r.id) ? 'selected' : ''}>
+                <button
+                  className="guest-dish-photo"
+                  onClick={() => setDetail(r)}
+                  aria-label={`查看${r.name}`}
+                >
+                  <FoodImage
+                    versions={r.photos[0]?.versions}
+                    src={r.photos[0]?.url}
+                    alt={r.name}
+                    position={r.photos[0]?.position}
+                  />
+                  {selected.includes(r.id) && (
+                    <span className="selection-badge">
+                      <Check size={14} />
+                      想吃这道
+                    </span>
+                  )}
+                </button>
+                <div className="guest-dish-caption">
+                  <div>
+                    <h3>
+                      <button onClick={() => setDetail(r)}>{r.name}</button>
+                    </h3>
                   </div>
-                </article>
-              ))}
+                  <button
+                    className={`select-btn ${selected.includes(r.id) ? 'checked' : ''}`}
+                    aria-label={`${selected.includes(r.id) ? '取消' : '选择'}${r.name}`}
+                    onClick={() => toggle(r.id)}
+                    disabled={locked}
+                  >
+                    {selected.includes(r.id) ? <Check size={18} /> : <Plus size={19} />}
+                  </button>
+                </div>
+              </article>
+            ))}
           </div>
-          {!available.filter((r) => (cat === '全部' || r.category === cat) && r.name.includes(q))
-            .length && <Empty text="换个关键词，再找找想吃的。" />}
+          {!filteredDishes.length && <Empty text="换个关键词，再找找想吃的。" />}
           <div className="guest-bottom-bar">
             <button onClick={() => setPreviewOnly(true)}>
               <span className="selected-count">{selectedRecipes.length}</span>
@@ -449,14 +485,27 @@ export default function Guest() {
         </>
       )}
       {rename && (
-        <Modal title="怎么称呼你？" onClose={() => setRename(false)}>
+        <Modal
+          title="怎么称呼你？"
+          onClose={() => {
+            setRename(false)
+            setError('')
+          }}
+        >
           <label>
             你的昵称
-            <input value={nickname} maxLength={20} onChange={(e) => setNickname(e.target.value)} />
+            <input
+              value={nickname}
+              maxLength={20}
+              onChange={(e) => setNickname(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void enter()
+              }}
+            />
           </label>
           {error && <p className="form-error">{error}</p>}
-          <button className="btn primary" onClick={enter}>
-            保存昵称
+          <button className="btn primary" disabled={submitting} onClick={() => void enter()}>
+            {submitting ? '正在保存…' : '保存昵称'}
           </button>
         </Modal>
       )}

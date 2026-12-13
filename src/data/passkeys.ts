@@ -1,4 +1,8 @@
-import { request } from './api'
+import { request, type AuthStatus } from './api'
+
+export async function fetchAuthStatus(): Promise<AuthStatus> {
+  return request<AuthStatus>('auth/status')
+}
 
 export async function passkey(purpose: 'first' | 'login' | 'add', password?: string) {
   const { browserSupportsWebAuthn, startAuthentication, startRegistration } =

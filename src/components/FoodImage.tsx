@@ -15,7 +15,7 @@ type Props = {
 const pending = new Set<() => void>()
 let active = 0
 function pump() {
-  while (active < 3 && pending.size) {
+  while (active < 8 && pending.size) {
     const start = pending.values().next().value!
     pending.delete(start)
     start()
@@ -24,7 +24,15 @@ function pump() {
 export function FoodImage(props: Props) {
   return (
     <Picture
-      key={String(props.src) + '-' + String(props.priority) + '-' + String(!!props.versions)}
+      key={
+        String(props.src) +
+        '-' +
+        String(props.priority) +
+        '-' +
+        String(!!props.versions) +
+        '-' +
+        String(!!props.large)
+      }
       {...props}
     />
   )
@@ -68,7 +76,7 @@ function Picture({
           pump()
         }
       },
-      { rootMargin: '260px' },
+      { rootMargin: '300px' },
     )
     observer.observe(ref.current)
     return () => {
@@ -91,11 +99,12 @@ function Picture({
   const reduced = !large && (connection?.saveData || connection?.effectiveType?.includes('2g'))
   const candidates =
     v && !reduced
-      ? [
-          v.thumb + ' ' + Math.min(v.width, 320) + 'w',
-          ...(v.width > 320 ? [v.standard + ' ' + Math.min(v.width, 800) + 'w'] : []),
-          ...(large && v.width > 800 ? [src + ' ' + v.width + 'w'] : []),
-        ].join(', ')
+      ? large
+        ? [
+            v.thumb + ' ' + Math.min(v.width, 480) + 'w',
+            ...(v.width > 480 ? [v.standard + ' ' + Math.min(v.width, 800) + 'w'] : []),
+          ].join(', ')
+        : v.thumb + ' ' + Math.min(v.width, 480) + 'w'
       : undefined
   return (
     <img
@@ -116,11 +125,7 @@ function Picture({
       }
       srcSet={ready && !retry ? candidates : undefined}
       src={
-        ready
-          ? retry
-            ? (v?.thumb ?? src)
-            : ((reduced ? v?.thumb : v?.standard) ?? src)
-          : undefined
+        ready ? (retry || !large || reduced ? (v?.thumb ?? src) : (v?.standard ?? src)) : undefined
       }
       onLoad={(e) => {
         finish.current()

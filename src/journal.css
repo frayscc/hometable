@@ -1293,8 +1293,27 @@ body:has(.finder[open]) {
   display: grid;
   gap: 22px;
 }
+.access-panel {
+  display: grid;
+  gap: 20px;
+}
+.access-panel h1,
 .access form h1 {
   margin: 0;
+}
+.access-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.access-divider:before,
+.access-divider:after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--line);
 }
 .access input {
   border-radius: 10px;
@@ -1305,6 +1324,27 @@ body:has(.finder[open]) {
 }
 .access [role='alert'] {
   color: var(--seal);
+}
+.auth-note {
+  color: var(--seal);
+  font-size: 14px;
+  margin-bottom: 12px;
+}
+.auth-form {
+  display: grid;
+  gap: 14px;
+  max-width: 340px;
+  margin-top: 14px;
+  justify-items: start;
+}
+.auth-form label {
+  width: 100%;
+}
+.auth-policy {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  margin-top: 18px;
 }
 .data-actions {
   display: flex;

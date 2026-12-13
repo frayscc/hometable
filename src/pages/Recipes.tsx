@@ -11,13 +11,17 @@ export default function Recipes() {
   const [tag, setTag] = useState('')
   const [sort, setSort] = useState('recent')
   const [view, setView] = useState('grid')
+  const query = q.trim().toLowerCase()
   const filtered = recipes
     .filter(
       (r) =>
         (cat === '全部' || r.category === cat) &&
         (!favorite || r.favorite) &&
         (!tag || r.tags.includes(tag)) &&
-        (r.name + r.intro + r.tags.join('')).toLowerCase().includes(q.toLowerCase()),
+        (!query ||
+          [r.name, r.intro, r.category, ...r.tags, r.ingredients].some((t) =>
+            t.toLowerCase().includes(query),
+          )),
     )
     .sort((a, b) =>
       sort === 'name'
