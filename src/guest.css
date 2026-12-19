@@ -1,0 +1,316 @@
+/* Both times stay with the invitation, even when the host has no meal time yet. */
+.guest-app .invitation-date {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  align-items: center;
+  gap: 6px 10px;
+  line-height: 1.55;
+  padding-bottom: 20px;
+}
+.guest-app .invitation-date svg {
+  margin-top: 0;
+}
+.invitation-date time {
+  color: var(--ink);
+  text-wrap: balance;
+}
+.guest-app .invitation-copy h1,
+.guest-app .guest-menu-heading h1,
+.guest-app .guest-dish-caption h3 button,
+.guest-app .confirmation-dishes h3,
+.guest-app .expired-page h1 {
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.guest-menu-heading p .guest-name {
+  display: inline-flex;
+  align-items: center;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.guest-menu-heading p .guest-name button {
+  color: var(--olive);
+  flex: none;
+}
+.guest-menu-heading p time {
+  padding-right: 12px;
+  margin-right: 4px;
+  border-right: 1px solid var(--line);
+}
+.guest-app .guest-dish-grid {
+  margin-top: 20px;
+}
+.guest-app .guest-dish-caption {
+  flex-wrap: nowrap;
+}
+.guest-app .guest-dish-caption > div,
+.guest-app .selected-list > div > span,
+.guest-app .confirmation-dishes > div > div {
+  min-width: 0;
+}
+.guest-app .guest-dish-caption h3 button {
+  min-height: 44px;
+}
+.guest-app .guest-dish-caption .select-btn {
+  width: 44px;
+  height: 44px;
+}
+.guest-dish-grid .selected h3 {
+  color: var(--olive-dark);
+}
+.guest-app .guest-bottom-bar {
+  gap: 10px;
+  border-inline: 0;
+}
+.guest-app .guest-bottom-bar .guest-summary {
+  min-height: 48px;
+  color: var(--olive-dark);
+  font-size: 16px;
+  line-height: 1.35;
+  text-wrap: balance;
+}
+.guest-app .guest-summary:disabled {
+  opacity: 1;
+  color: var(--muted);
+  cursor: default;
+}
+.guest-summary:disabled svg {
+  visibility: hidden;
+}
+.guest-app .selected-count {
+  font-variant-numeric: tabular-nums;
+  font-size: 26px;
+  vertical-align: -0.04em;
+}
+.guest-app .guest-swap-note {
+  color: var(--olive-dark);
+  overflow-wrap: anywhere;
+}
+.guest-app .selected-list > div {
+  position: relative;
+  gap: 12px;
+}
+.guest-app .selected-list > div > span {
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+.guest-app .swap-dish {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  color: var(--olive);
+  font-size: 16px;
+}
+.swap-dish::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.guest-app .selected-list > div:has(.swap-dish:is(:hover, :focus-visible)) {
+  background: var(--secondary);
+}
+.guest-app .zoom-photo,
+.guest-app .modal > .guest-detail-photo {
+  margin-bottom: 16px;
+}
+.guest-app .zoom-photo .guest-detail-photo {
+  margin-bottom: 0;
+}
+.guest-app .confirmation textarea {
+  border-radius: 10px;
+}
+/* A single handwritten reply on the invitation paper. */
+.guest-app .guest-success {
+  margin: clamp(24px, 6vw, 64px) auto;
+  padding-inline: 18px;
+  background: transparent;
+}
+.guest-app .success-ticket {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  padding: clamp(26px, 5vw, 52px);
+  margin: 0 0 20px;
+  background: var(--rice-paper);
+  background-blend-mode: multiply;
+  border: none;
+  border-radius: var(--photo-radius);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.success-ticket::after {
+  content: '';
+  position: absolute;
+  top: -14px;
+  right: -22px;
+  width: clamp(80px, 15vw, 130px);
+  aspect-ratio: 1;
+  transform: scaleY(-1);
+  background: url(/ink-bamboo.svg) right top/contain no-repeat;
+  z-index: -1;
+  opacity: 0.76;
+}
+.success-ticket .receipt-greeting {
+  font: 23px/1.4 var(--serif);
+  color: var(--olive-dark);
+  padding-right: 24%;
+  margin: 0;
+}
+.guest-success .success-ticket h1 {
+  margin: 12px 0 24px;
+  font: clamp(22px, 7.1vw, 43px)/1.4 var(--serif);
+  text-wrap: balance;
+  letter-spacing: 0;
+}
+.success-ticket h1 span {
+  display: inline-block;
+}
+.guest-app .success-ticket h2 {
+  font: 19px/1.55 var(--serif);
+  color: var(--olive-dark);
+  margin: 0;
+  text-wrap: balance;
+}
+.success-ticket time {
+  font-size: 16px;
+  color: var(--muted);
+}
+.success-ticket ul {
+  display: flex;
+  flex-wrap: wrap;
+  margin-top: 20px;
+  padding-top: 20px;
+  gap: 8px 0;
+  border-top: 1px solid #475d403b;
+  font-size: 17px;
+  text-wrap: balance;
+  list-style: none;
+}
+.success-ticket li:not(:last-child)::after {
+  content: '、';
+  color: var(--muted);
+}
+.guest-app .receipt-note {
+  white-space: pre-wrap;
+  color: var(--ink);
+  font-size: 16px;
+  margin-top: 14px;
+}
+.guest-app .success-ticket .receipt-signature {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14px;
+  margin-top: 30px;
+  border: 0;
+  padding: 0;
+  font: 25px/1.4 var(--serif);
+  color: var(--olive-dark);
+}
+.receipt-signature span {
+  flex: none;
+  font: 16px/1.2 var(--serif);
+  writing-mode: vertical-rl;
+  background: var(--seal);
+  color: var(--paper);
+  padding: 3px 1px;
+  border-radius: 4px;
+  transform: rotate(4deg);
+  outline: 1px solid var(--seal);
+  outline-offset: 2px;
+}
+.guest-app .success-actions {
+  align-items: center;
+}
+.guest-app .success-actions .text-link {
+  min-height: 44px;
+  font-size: 16px;
+}
+@media (max-width: 760px) {
+  .guest-app .invitation-image,
+  .guest-app .invitation-image > :is(img, .placeholder) {
+    height: min(62vw, 245px);
+  }
+  .guest-app .invitation-copy {
+    padding-block: 24px;
+  }
+  .guest-app .invitation-copy h1 {
+    margin-bottom: 14px;
+    font-size: clamp(26px, 7.95vw, 31px);
+  }
+  .guest-app .invite-signature {
+    margin-block: 10px 20px;
+  }
+  .guest-app .welcome-words {
+    margin-top: 16px;
+    text-wrap: balance;
+  }
+  .guest-app .invite-start {
+    margin-bottom: 0;
+  }
+  .guest-app .guest-menu {
+    margin-top: 12px;
+  }
+  .guest-app .guest-menu-heading {
+    margin-block: 4px 8px;
+  }
+  .guest-app .guest-menu-heading h1 {
+    font-size: clamp(27px, 8.3vw, 35px);
+    margin-bottom: 2px;
+  }
+  .guest-app .guest-menu-tools {
+    gap: 5px;
+  }
+  .guest-app .guest-selection-note {
+    font-size: 15px;
+    margin-block: 14px 18px;
+  }
+  .guest-app .guest-dish-grid {
+    row-gap: 20px;
+  }
+  .guest-app .guest-dish-caption {
+    gap: 4px;
+  }
+  .guest-app .guest-bottom-bar > button:first-child {
+    gap: 4px;
+  }
+  .guest-app .guest-bottom-bar .btn {
+    font-size: 16px;
+  }
+  .guest-app .guest-dish-caption h3 {
+    font-size: clamp(20px, 5.8vw, 23px);
+  }
+}
+@media (max-width: 360px) {
+  .guest-app .welcome-words {
+    font-size: 16px;
+  }
+  .guest-app .guest-bottom-bar .guest-summary {
+    font-size: 15px;
+  }
+  .guest-app .invitation {
+    margin-inline: 14px;
+  }
+  .guest-app .invitation-date {
+    gap: 4px 6px;
+  }
+  .guest-app .invitation-copy {
+    padding-inline: 17px;
+  }
+  .guest-app .guest-menu {
+    padding-inline: 14px;
+  }
+  .guest-app .guest-menu-tools .category-tabs {
+    margin-right: -14px;
+  }
+  .guest-app .guest-dish-grid {
+    column-gap: 12px;
+  }
+  .guest-app .guest-bottom-bar .btn {
+    padding-inline: 11px;
+  }
+  .guest-app .guest-bottom-bar .btn svg {
+    display: none;
+  }
+}

@@ -1,16 +1,61 @@
-import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { Link, useLocation, useNavigationType } from 'react-router-dom'
+import { readRecipeBrowse, saveRecipeBrowse } from '../data/recipeBrowse'
 import { Search, LayoutGrid, List, Heart, SlidersHorizontal } from 'lucide-react'
 import { useStore } from '../data/repository'
 import { Empty, PageTitle, RecipeCard, FoodImage } from '../components/ui'
 export default function Recipes() {
   const { recipes, categories, tags } = useStore()
-  const [cat, setCat] = useState('全部')
-  const [q, setQ] = useState('')
-  const [favorite, setFavorite] = useState(false)
-  const [tag, setTag] = useState('')
-  const [sort, setSort] = useState('recent')
-  const [view, setView] = useState('grid')
+  const [last] = useState(() => readRecipeBrowse(categories, tags))
+  const [cat, setCat] = useState(last.cat)
+  const [q, setQ] = useState(last.q)
+  const [favorite, setFavorite] = useState(last.favorite)
+  const [tag, setTag] = useState(last.tag)
+  const [sort, setSort] = useState(last.sort)
+  const [view, setView] = useState(last.view)
+  const tabs = useRef<HTMLDivElement>(null)
+  const navigation = useNavigationType()
+  const { state, key } = useLocation()
+
+  useLayoutEffect(() => {
+    const position = navigation === 'POP' || state?.resumeRecipes ? last.top : 0
+    window.scrollTo(0, position)
+    const bar = tabs.current
+    const active = bar?.querySelector('button.active')
+    if (bar && active && bar.scrollWidth > bar.clientWidth) {
+      bar.scrollLeft =
+        active.getBoundingClientRect().left -
+        bar.getBoundingClientRect().left +
+        bar.scrollLeft -
+        (bar.clientWidth - active.clientWidth) / 2
+    }
+  }, [last, key, navigation, state])
+
+  useLayoutEffect(() => {
+    // Capture scroll while the list is still mounted, before a shorter detail
+    // page or a lazy route fallback clamps the document height.
+    let top = window.scrollY
+    const track = () => {
+      top = window.scrollY
+    }
+    const save = () => saveRecipeBrowse({ cat, q, favorite, tag, sort, view, top })
+    save()
+    window.addEventListener('scroll', track, { passive: true })
+    window.addEventListener('pagehide', save)
+    return () => {
+      window.removeEventListener('scroll', track)
+      window.removeEventListener('pagehide', save)
+      save()
+    }
+  }, [cat, q, favorite, tag, sort, view])
+  const hasFilters = !!(q || favorite || tag || cat !== '全部')
+  function resetFilters() {
+    setQ('')
+    setCat('全部')
+    setTag('')
+    setFavorite(false)
+    if (tabs.current) tabs.current.scrollLeft = 0
+  }
   const query = q.trim().toLowerCase()
   const filtered = recipes
     .filter(
@@ -31,9 +76,14 @@ export default function Recipes() {
   return (
     <>
       <PageTitle title="我的菜谱" />
-      <div className="category-tabs">
+      <div className="category-tabs" ref={tabs}>
         {['全部', ...categories].map((c) => (
-          <button className={cat === c ? 'active' : ''} onClick={() => setCat(c)} key={c}>
+          <button
+            aria-pressed={cat === c}
+            className={cat === c ? 'active' : ''}
+            onClick={() => setCat(c)}
+            key={c}
+          >
             {c}
             {c === '全部' && <small>{recipes.length}</small>}
           </button>
@@ -43,6 +93,8 @@ export default function Recipes() {
         <label className="search">
           <Search size={17} />
           <input
+            type="search"
+            aria-label="搜索我的菜谱"
             placeholder="找一道菜，或一种味道…"
             value={q}
             onChange={(e) => setQ(e.target.value)}
@@ -50,6 +102,8 @@ export default function Recipes() {
         </label>
         <div className="filter-actions">
           <button
+            aria-label="我的收藏"
+            aria-pressed={favorite}
             className={`btn subtle ${favorite ? 'active' : ''}`}
             onClick={() => setFavorite(!favorite)}
           >
@@ -72,6 +126,7 @@ export default function Recipes() {
           <div className="view-toggle">
             <button
               aria-label="网格视图"
+              aria-pressed={view === 'grid'}
               className={view === 'grid' ? 'active' : ''}
               onClick={() => setView('grid')}
             >
@@ -79,6 +134,7 @@ export default function Recipes() {
             </button>
             <button
               aria-label="列表视图"
+              aria-pressed={view === 'list'}
               className={view === 'list' ? 'active' : ''}
               onClick={() => setView('list')}
             >
@@ -87,7 +143,14 @@ export default function Recipes() {
           </div>
         </div>
       </div>
-      <div className="result-caption">共 {filtered.length} 道料理</div>
+      <div className="result-caption">
+        <span aria-live="polite">共 {filtered.length} 道料理</span>
+        {hasFilters && filtered.length > 0 && (
+          <button type="button" onClick={resetFilters}>
+            清除筛选
+          </button>
+        )}
+      </div>
       {filtered.length ? (
         view === 'grid' ? (
           <div className="recipe-grid">
@@ -111,18 +174,16 @@ export default function Recipes() {
           </div>
         )
       ) : (
-        <Empty text="还没找到这道味道">
-          <button
-            className="btn"
-            onClick={() => {
-              setQ('')
-              setCat('全部')
-              setTag('')
-              setFavorite(false)
-            }}
-          >
-            清除筛选
-          </button>
+        <Empty text={hasFilters ? '还没找到这道味道' : '从第一道拿手菜开始'}>
+          {hasFilters ? (
+            <button className="btn" onClick={resetFilters}>
+              清除筛选
+            </button>
+          ) : (
+            <Link to="/recipes/new" className="btn primary">
+              写第一篇手记
+            </Link>
+          )}
         </Empty>
       )}
     </>

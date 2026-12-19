@@ -1,3 +1,4 @@
+import { ZoomPhoto } from '../components/PhotoGallery'
 import { useState, useEffect, useRef } from 'react'
 import { Brand } from '../components/Layout'
 import { FoodImage, Modal } from '../components/ui'
@@ -115,15 +116,17 @@ export default function MenuPage({ initial }: { initial?: Menu }) {
             {detail && (
               <Modal title={detail.name} onClose={() => select('')}>
                 <div className="recipe-image">
-                  <FoodImage
-                    large
-                    priority
-                    onUnavailable={() => refreshImages.current()}
-                    versions={detail.versions}
-                    src={detail.cover}
-                    alt={detail.name}
-                    position={detail.position}
-                  />
+                  <ZoomPhoto name={detail.name} src={detail.cover}>
+                    <FoodImage
+                      large
+                      priority
+                      onUnavailable={() => refreshImages.current()}
+                      versions={detail.versions}
+                      src={detail.cover}
+                      alt={detail.name}
+                      position={detail.position}
+                    />
+                  </ZoomPhoto>
                 </div>
                 <p className="menu-intro">{detail.intro || detail.category}</p>
               </Modal>

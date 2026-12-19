@@ -11,6 +11,8 @@ import {
   Check,
   Plus,
   Minus,
+  Ellipsis,
+  Trash2,
   ExternalLink,
   RefreshCw,
 } from 'lucide-react'
@@ -25,25 +27,66 @@ import {
 } from '../data/repository'
 import { FoodImage, Modal, Empty } from '../components/ui'
 import { useToast } from '../components/toast-context'
+import type { Recipe } from '../types'
+
+function DishLink({ recipe, people }: { recipe: Recipe; people?: string[] }) {
+  const photo = recipe.photos[0]
+  return (
+    <Link className="host-dish" to={`/recipes/${recipe.id}`}>
+      <FoodImage src={photo?.url} versions={photo?.versions} position={photo?.position} alt="" />
+      <div>
+        <h3>{recipe.name}</h3>
+        {people ? (
+          <p>{people.join('、')}</p>
+        ) : (
+          <p className="host-dish-meta">
+            {recipe.category && <span>{recipe.category}</span>}
+            <span>
+              查看做法 <ArrowUpRight size={15} />
+            </span>
+          </p>
+        )}
+      </div>
+    </Link>
+  )
+}
+
 export default function FeastDetail() {
   const { id } = useParams()
   const { feasts, recipes, orders } = useStore()
   const f = feasts.find((f) => f.id === id)
-  const [params] = useSearchParams()
-  const [tab, setTab] = useState('friends')
+  const [params, setParams] = useSearchParams()
+  const view = params.get('tab')
+  const tab = view === 'dishes' || view === 'final' ? view : 'friends'
+  function setTab(next: string) {
+    setParams(next === 'friends' ? {} : { tab: next }, { replace: true })
+  }
   const [share, setShare] = useState(params.has('share'))
-  const [qr, setQr] = useState('')
+  const [qr, setQr] = useState<{ url: string; image: string }>()
   const [confirm, setConfirm] = useState('')
   const [extend, setExtend] = useState('')
+  const [menuItem, setMenuItem] = useState('')
+  const [removing, setRemoving] = useState(false)
   const toast = useToast()
-  const url = f ? `${window.location.origin}/invite/${f.token}` : ''
+  const open = inviteStatus(f) === 'valid'
+  const url = f && open && share ? `${window.location.origin}/invite/${f.token}` : ''
   useEffect(() => {
-    if (url)
-      void QRCode.toDataURL(url, {
-        width: 220,
-        margin: 2,
-        color: { dark: '#353830', light: '#FDFCF8' },
-      }).then(setQr)
+    if (!url) return
+    let active = true
+    void QRCode.toDataURL(url, {
+      width: 220,
+      margin: 2,
+      color: { dark: '#353830', light: '#FDFCF8' },
+    })
+      .then((image) => {
+        if (active) setQr({ url, image })
+      })
+      .catch(() => {
+        if (active) setQr(undefined)
+      })
+    return () => {
+      active = false
+    }
   }, [url])
   if (!f)
     return (
@@ -60,6 +103,7 @@ export default function FeastDetail() {
     .filter((x) => x.people.length)
     .sort((a, b) => b.people.length - a.people.length)
   const finalDishes = recipes.filter((r) => f.finalMenu[r.id])
+  const selectedDish = finalDishes.find((r) => r.id === menuItem)
   const patch = async (changes: FeastChange) => {
     try {
       await repository.patchFeast(f.id, changes)
@@ -69,12 +113,12 @@ export default function FeastDetail() {
       return false
     }
   }
-  function adjust(recipeId: string, action: 'toggle' | 'remove' | 'add' | 1 | -1) {
-    void patch(({ finalMenu }) => {
+  function adjust(recipeId: string, action: 'remove' | 'add' | 1 | -1) {
+    return patch(({ finalMenu }) => {
       const next = { ...finalMenu }
-      if (action === 'remove' || (action === 'toggle' && next[recipeId])) delete next[recipeId]
+      if (action === 'remove') delete next[recipeId]
       else if (typeof action === 'number') {
-        if (next[recipeId]) next[recipeId] = Math.max(1, next[recipeId] + action)
+        if (next[recipeId]) next[recipeId] = Math.min(10000, Math.max(1, next[recipeId] + action))
       } else next[recipeId] ??= 1
       return { finalMenu: next }
     })
@@ -101,7 +145,7 @@ export default function FeastDetail() {
   }
   return (
     <>
-      <div className="detail-toolbar">
+      <div className="detail-toolbar host-toolbar">
         <Link to="/feasts" className="text-link">
           <ArrowLeft size={16} />
           回到家宴
@@ -112,22 +156,31 @@ export default function FeastDetail() {
           </Link>
           <button className="btn primary" onClick={() => setShare(true)}>
             <Link2 size={16} />
-            邀请朋友
+            {open ? '邀请朋友' : '管理邀请'}
           </button>
         </div>
       </div>
       <section className="feast-detail-hero">
         <FoodImage priority large {...feastPhoto(f, recipes)} alt={f.name} />
         <div>
-          <span className={`status ${inviteStatus(f) === 'valid' ? '' : 'quiet'}`}>
-            {inviteStatus(f) === 'valid'
-              ? '开放点菜中'
-              : f.status === 'closed'
-                ? '邀请已关闭'
-                : '点菜已结束'}
-          </span>
+          <div className="host-status">
+            <span className={`status ${open ? '' : 'quiet'}`}>
+              {open ? '开放点菜' : f.status === 'closed' ? '邀请已关闭' : '点菜已结束'}
+            </span>
+            {open && (
+              <time dateTime={f.deadline}>
+                {new Date(f.deadline).toLocaleString('zh-CN', {
+                  month: 'long',
+                  day: 'numeric',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })}{' '}
+                截止
+              </time>
+            )}
+          </div>
           <h1>{f.name}</h1>
-          <p>{f.welcome}</p>
+          {f.welcome && <p>{f.welcome}</p>}
           <div className="feast-info">
             <span>
               <CalendarDays size={16} />
@@ -135,31 +188,24 @@ export default function FeastDetail() {
             </span>
             <span>
               <Users size={16} />
-              {feastOrders.length} 位朋友的期待
+              {feastOrders.length} 人已点菜
             </span>
           </div>
         </div>
       </section>
-      <div className="invite-strip">
-        <span>
-          <span className={`status-dot ${inviteStatus(f) !== 'valid' ? 'off' : ''}`} />{' '}
-          {inviteStatus(f) === 'valid'
-            ? `点菜至 ${formatDate(f.deadline, true)}`
-            : '这次邀请暂时不接受点菜'}
-        </span>
-        <button onClick={() => setShare(true)}>
-          管理邀请链接 <ArrowUpRight size={15} />
-        </button>
-      </div>
-      <div className="category-tabs feast-tabs">
+      <div className="category-tabs feast-tabs" role="group" aria-label="查看点菜情况">
         {[
           ['friends', '朋友的点菜单'],
           ['dishes', '按菜品汇总'],
           ['final', '最终家宴菜单'],
         ].map(([k, t]) => (
-          <button key={k} className={tab === k ? 'active' : ''} onClick={() => setTab(k)}>
+          <button
+            key={k}
+            aria-pressed={tab === k}
+            className={tab === k ? 'active' : ''}
+            onClick={() => setTab(k)}
+          >
             {t}
-            {k === 'friends' && <small>{feastOrders.length}</small>}
           </button>
         ))}
       </div>
@@ -168,10 +214,12 @@ export default function FeastDetail() {
           {feastOrders.map((o) => (
             <article className="friend-order" key={o.id}>
               <div className="friend-heading">
-                <span className="avatar">{o.nickname.slice(0, 1)}</span>
+                <span className="avatar" aria-hidden="true">
+                  {Array.from(o.nickname)[0]}
+                </span>
                 <div>
                   <h3>{o.nickname}</h3>
-                  <small>{new Date(o.updatedAt).toLocaleDateString('zh-CN')} 点好了</small>
+                  <small>{formatDate(o.updatedAt, true)}</small>
                 </div>
                 <span>{o.recipeIds.length} 道菜</span>
               </div>
@@ -179,13 +227,20 @@ export default function FeastDetail() {
                 {o.recipeIds.map((rid) => {
                   const r = recipes.find((r) => r.id === rid)
                   const name = o.recipeNames?.[rid] ?? r?.name ?? '已移除的菜谱'
-                  if (!r) return <span key={rid}>{name}</span>
+                  if (!r)
+                    return (
+                      <span className="retired-dish" key={rid}>
+                        {name}
+                        <small>菜谱已移除</small>
+                      </span>
+                    )
                   return (
                     <Link key={rid} to={`/recipes/${rid}`}>
                       <FoodImage
-                        versions={r?.photos[0]?.versions}
-                        src={r?.photos[0]?.url}
-                        alt={name}
+                        versions={r.photos[0]?.versions}
+                        src={r.photos[0]?.url}
+                        position={r.photos[0]?.position}
+                        alt=""
                       />
                       <span>{name}</span>
                     </Link>
@@ -194,16 +249,15 @@ export default function FeastDetail() {
               </div>
               {o.note && (
                 <div className="order-note">
-                  <span>餐桌小叮嘱</span>
                   <p>{o.note}</p>
                 </div>
               )}
             </article>
           ))}
           {!feastOrders.length && (
-            <Empty text="邀请已经备好，等朋友来点菜。">
+            <Empty text={open ? '邀请已经备好，等朋友来点菜。' : '还没有收到点菜单'}>
               <button className="btn" onClick={() => setShare(true)}>
-                分享邀请
+                {open ? '分享邀请' : '管理邀请链接'}
               </button>
             </Empty>
           )}
@@ -211,51 +265,53 @@ export default function FeastDetail() {
       )}
       {tab === 'dishes' && (
         <>
-          <p className="section-note">大家想吃的味道，都在这里。人数是喜好，不是制作份数。</p>
           <div className="summary-list">
             {votes.map(({ r, people }) => (
               <div key={r.id}>
-                <FoodImage versions={r.photos[0]?.versions} src={r.photos[0]?.url} alt={r.name} />
-                <div>
-                  <Link to={`/recipes/${r.id}`}>
-                    <h3>{r.name}</h3>
-                  </Link>
-                  <p>{people.join('、')}</p>
-                </div>
-                <strong>
-                  {people.length} <small>人想吃</small>
-                </strong>
-                <button
-                  className={`btn ${f.finalMenu[r.id] ? 'active' : ''}`}
-                  onClick={() => adjust(r.id, 'toggle')}
-                >
+                <DishLink recipe={r} people={people} />
+                <div className="host-controls">
+                  <strong>
+                    {people.length} <small>人想吃</small>
+                  </strong>
                   {f.finalMenu[r.id] ? (
-                    <>
+                    <button
+                      className="btn active"
+                      aria-label={`${r.name}已加入，更多操作`}
+                      aria-haspopup="dialog"
+                      onClick={() => setMenuItem(r.id)}
+                    >
                       <Check size={15} />
                       已加入
-                    </>
+                    </button>
                   ) : (
-                    <>
+                    <button
+                      className="btn"
+                      aria-label={`准备做${r.name}`}
+                      onClick={() => void adjust(r.id, 'add')}
+                    >
                       <Plus size={15} />
                       准备做
-                    </>
+                    </button>
                   )}
-                </button>
+                </div>
               </div>
             ))}
           </div>
-          {!votes.length && <Empty text="还没有朋友点菜，可以先准备最终菜单。" />}
+          {!votes.length && (
+            <Empty text="还没有朋友点菜">
+              <button className="btn" onClick={() => setTab('final')}>
+                先准备菜单
+              </button>
+            </Empty>
+          )}
         </>
       )}
       {tab === 'final' && (
         <>
-          <div className="section-heading">
-            <div>
-              <h2>这一桌，我来准备</h2>
-              <p>根据朋友的喜好决定最终做什么 · 已自动保存，随时可调整</p>
-            </div>
+          <div className="host-menu-heading">
+            <h2>{finalDishes.length ? `共 ${finalDishes.length} 道菜` : '还没选菜'}</h2>
             <button
-              className="btn"
+              className="text-link"
               disabled={!finalDishes.length}
               onClick={() => void copyFinalMenu()}
             >
@@ -266,76 +322,139 @@ export default function FeastDetail() {
           <div className="summary-list">
             {finalDishes.map((r) => (
               <div key={r.id}>
-                <FoodImage versions={r.photos[0]?.versions} src={r.photos[0]?.url} alt={r.name} />
-                <div>
-                  <Link to={`/recipes/${r.id}`}>
-                    <h3>
-                      {r.name} <ArrowUpRight size={14} />
-                    </h3>
-                  </Link>
-                  <p>{r.category} · 查看做法</p>
-                </div>
-                <div className="quantity">
+                <DishLink recipe={r} />
+                <div className="host-controls">
+                  <div className="quantity">
+                    <button
+                      aria-label={`减少${r.name}份数`}
+                      disabled={f.finalMenu[r.id] <= 1}
+                      onClick={() => void adjust(r.id, -1)}
+                    >
+                      <Minus size={16} />
+                    </button>
+                    <span aria-live="polite">{f.finalMenu[r.id]} 份</span>
+                    <button
+                      aria-label={`增加${r.name}份数`}
+                      disabled={f.finalMenu[r.id] >= 10000}
+                      onClick={() => void adjust(r.id, 1)}
+                    >
+                      <Plus size={16} />
+                    </button>
+                  </div>
                   <button
-                    aria-label={`减少${r.name}份数`}
-                    disabled={f.finalMenu[r.id] <= 1}
-                    onClick={() => adjust(r.id, -1)}
+                    className="icon-btn"
+                    aria-haspopup="dialog"
+                    aria-label={`${r.name}更多操作`}
+                    onClick={() => setMenuItem(r.id)}
                   >
-                    <Minus size={14} />
-                  </button>
-                  <span>{f.finalMenu[r.id]} 份</span>
-                  <button aria-label={`增加${r.name}份数`} onClick={() => adjust(r.id, 1)}>
-                    <Plus size={14} />
+                    <Ellipsis size={22} />
                   </button>
                 </div>
-                <button className="text-link muted" onClick={() => adjust(r.id, 'remove')}>
-                  移除
-                </button>
               </div>
             ))}
           </div>
-          <details className="add-final">
-            <summary>＋ 从菜谱库再加一道</summary>
-            <div>
-              {recipes
-                .filter((r) => !f.finalMenu[r.id])
-                .map((r) => (
-                  <button className="btn" key={r.id} onClick={() => adjust(r.id, 'add')}>
-                    {r.name} <Plus size={14} />
-                  </button>
-                ))}
-            </div>
-          </details>
+          {recipes.length > finalDishes.length ? (
+            <details className="add-final">
+              <summary>
+                <Plus size={18} />
+                从菜谱添加
+              </summary>
+              <div>
+                {recipes
+                  .filter((r) => !f.finalMenu[r.id])
+                  .map((r) => (
+                    <button className="btn" key={r.id} onClick={() => void adjust(r.id, 'add')}>
+                      {r.name} <Plus size={14} />
+                    </button>
+                  ))}
+              </div>
+            </details>
+          ) : (
+            !recipes.length && (
+              <Link className="text-link" to="/recipes/new">
+                <Plus size={18} />
+                记一道菜
+              </Link>
+            )
+          )}
         </>
       )}
-      {share && (
-        <Modal title="邀请你，到家里吃饭" onClose={() => setShare(false)}>
-          <p className="muted">微信中粘贴链接，或让朋友扫一扫。</p>
-          {qr && <img className="qr-code" src={qr} alt="本次家宴邀请二维码" />}
-          <div className="share-url">
-            <input readOnly value={url} aria-label="邀请链接" onFocus={(e) => e.target.select()} />
-            <button aria-label="复制邀请链接" onClick={() => void copy()}>
-              <Copy size={18} />
-            </button>
-          </div>
-          <div className="share-actions">
-            <button className="btn primary" onClick={() => void copy()}>
-              复制链接 · 微信分享
-            </button>
-            <Link className="btn" to={`/invite/${f.token}`}>
-              <ExternalLink size={15} />
-              预览好友端
+      {selectedDish && (
+        <Modal title={selectedDish.name} onClose={() => setMenuItem('')}>
+          <div className="host-menu-actions">
+            <Link className="text-link" to={`/recipes/${selectedDish.id}`}>
+              <ArrowUpRight size={18} />
+              查看做法
             </Link>
+            <button
+              className="text-link"
+              disabled={removing}
+              onClick={async () => {
+                setRemoving(true)
+                const saved = await adjust(selectedDish.id, 'remove')
+                setRemoving(false)
+                if (saved) {
+                  setMenuItem('')
+                  toast('已从最终菜单移除')
+                }
+              }}
+            >
+              <Trash2 size={17} />
+              移出最终菜单
+            </button>
           </div>
-          <p className="prototype-note">
-            {import.meta.env.DEV
-              ? '原型链接只在保存此数据的同一浏览器中可用。'
-              : ['localhost', '127.0.0.1'].includes(location.hostname)
-                ? '当前是本机链接，请在这台电脑的其他浏览器中打开。'
-                : '持有链接的朋友均可点菜，请只分享给受邀人。'}
-          </p>
+        </Modal>
+      )}
+      {share && (
+        <Modal
+          title={open ? '邀请你，到家里吃饭' : '管理邀请'}
+          onClose={() => {
+            setShare(false)
+            if (params.has('share')) setTab(tab)
+          }}
+        >
+          {open ? (
+            <>
+              {qr?.url === url && (
+                <img className="qr-code" src={qr.image} alt="本次家宴邀请二维码" />
+              )}
+              <div className="share-url">
+                <input
+                  readOnly
+                  value={url}
+                  aria-label="邀请链接"
+                  onFocus={(e) => e.target.select()}
+                />
+                <button aria-label="复制邀请链接" onClick={() => void copy()}>
+                  <Copy size={18} />
+                </button>
+              </div>
+              <div className="share-actions">
+                <button className="btn primary" onClick={() => void copy()}>
+                  复制链接
+                </button>
+                <Link className="btn" to={`/invite/${f.token}`}>
+                  <ExternalLink size={15} />
+                  预览好友端
+                </Link>
+              </div>
+              <p className="prototype-note">
+                {import.meta.env.DEV
+                  ? '原型链接只在保存此数据的同一浏览器中可用。'
+                  : ['localhost', '127.0.0.1'].includes(location.hostname)
+                    ? '当前是本机链接，请在这台电脑的其他浏览器中打开。'
+                    : '持有链接的朋友均可点菜，请只分享给受邀人。'}
+              </p>
+            </>
+          ) : (
+            <p className="muted">
+              {f.status === 'closed'
+                ? '邀请已关闭，重新开放后朋友可以继续点菜。'
+                : '点菜已结束，延长截止时间即可重新开放。'}
+            </p>
+          )}
           <div className="link-management">
-            <span>有效期至 {formatDate(f.deadline, true)}</span>
+            <span>点菜截止时间　{formatDate(f.deadline, true)}</span>
             <div className="quick-dates">
               {[1, 3, 7].map((n) => (
                 <button
@@ -389,7 +508,16 @@ export default function FeastDetail() {
                 <RefreshCw size={14} />
                 重新生成链接
               </button>
-              <button className="text-link" onClick={() => setConfirm('close')}>
+              <button
+                className="text-link"
+                onClick={() => {
+                  if (f.status === 'closed' && Date.parse(f.deadline) <= Date.now()) {
+                    toast('请先延长截止时间')
+                    return
+                  }
+                  setConfirm('close')
+                }}
+              >
                 {f.status === 'closed' ? '重新开放邀请' : '关闭邀请链接'}
               </button>
             </div>

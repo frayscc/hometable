@@ -1,3 +1,4 @@
+import { PhotoGallery } from '../components/PhotoGallery'
 import { ApiError } from '../data/api'
 import { DraftConflict } from '../components/DraftConflict'
 import { useEditorDraft } from '../data/editorDrafts'
@@ -43,7 +44,7 @@ export default function RecipeEditor() {
   const [error, setError] = useState('')
   const [pending, setPending] = useState<(Photo & { isNew?: boolean })[]>([])
   const crop = pending[0]
-  const [preview, setPreview] = useState<string>()
+  const [preview, setPreview] = useState<number>()
   const [dirty, setDirty] = useState(false)
   const [leave, setLeave] = useState(false)
   const snapshot = useMemo(
@@ -217,7 +218,7 @@ export default function RecipeEditor() {
                   <button
                     type="button"
                     className="photo-preview-button"
-                    onClick={() => setPreview(p.source ?? p.url)}
+                    onClick={() => setPreview(i)}
                   >
                     <FoodImage
                       versions={p.versions}
@@ -434,10 +435,13 @@ export default function RecipeEditor() {
           onApply={finishCrop}
         />
       )}
-      {preview && (
-        <Modal title="成品照片" onClose={() => setPreview(undefined)} wide>
-          <img className="lightbox" src={preview} alt="成品照片" />
-        </Modal>
+      {preview !== undefined && draft.photos[preview] && (
+        <PhotoGallery
+          title="成品照片"
+          photos={draft.photos}
+          initial={preview}
+          onClose={() => setPreview(undefined)}
+        />
       )}
       {(conflict || (id && !existing && dirty)) && (
         <DraftConflict

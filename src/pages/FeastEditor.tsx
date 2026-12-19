@@ -5,7 +5,7 @@ import { useEditorDraft } from '../data/editorDrafts'
 import { EditConflict, mergeEdits } from '../data/mergeEdits'
 import { useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ArrowLeft, Search, Check, ImagePlus } from 'lucide-react'
 import { useStore, repository, uid, localDateTime } from '../data/repository'
 import type { Feast } from '../types'
@@ -51,10 +51,14 @@ export default function FeastEditor() {
   const [cat, setCat] = useState('全部')
   const [q, setQ] = useState('')
   const [only, setOnly] = useState(false)
-  const [error, setError] = useState('')
+  const [error, showError] = useState('')
   const [busy, setBusy] = useState(false)
   const nav = useNavigate()
   const toast = useToast()
+  function setError(message: string) {
+    showError(message)
+    toast(message)
+  }
   const { src: cover, versions } = feastPhoto(d, recipes)
   function field<K extends keyof Feast>(k: K, v: Feast[K]) {
     setD((prev) => ({ ...prev, [k]: v }))
@@ -120,8 +124,14 @@ export default function FeastEditor() {
   const query = q.trim().toLowerCase()
   if (!ready) return <p role="status">正在打开…</p>
   if (id && !existing && !dirty) return <Empty text="找不到这场家宴" />
+  const choices = recipes.filter(
+    (r) =>
+      (cat === '全部' || r.category === cat) &&
+      (!query || [r.name, r.category].some((t) => t.toLowerCase().includes(query))) &&
+      (!only || d.recipeIds.includes(r.id)),
+  )
   return (
-    <form onSubmit={save}>
+    <form className="host-editor" onSubmit={save} onChange={() => showError('')}>
       <button
         type="button"
         className="text-link"
@@ -130,12 +140,8 @@ export default function FeastEditor() {
         <ArrowLeft size={16} />
         回到家宴
       </button>
-      <PageTitle
-        title={existing ? '修改这次相聚' : '留一个晚上，一起吃饭'}
-        description="一张邀请函，几道拿手菜，就很好。"
-      >
+      <PageTitle title={existing ? '编辑家宴' : '新建家宴'}>
         <button className="btn primary" disabled={busy}>
-          {' '}
           {existing ? '保存家宴' : '准备邀请函'}
         </button>
       </PageTitle>
@@ -264,16 +270,14 @@ export default function FeastEditor() {
         </div>
       </div>
       <div className="section-heading">
-        <div>
-          <h2>这次，想做些什么？</h2>
-          <p>从料理手记里，选几道想招待朋友的菜。</p>
-        </div>
+        <h2>家宴菜品</h2>
         <button
           type="button"
+          aria-pressed={only}
           className={`btn ${only ? 'active' : ''}`}
           onClick={() => setOnly(!only)}
         >
-          已选 {d.recipeIds.length} 道 {only ? '· 查看全部' : ''}
+          {only ? '查看全部' : `已选 ${d.recipeIds.length} 道`}
         </button>
       </div>
       <div className="category-tabs">
@@ -282,6 +286,7 @@ export default function FeastEditor() {
             type="button"
             key={c}
             className={cat === c ? 'active' : ''}
+            aria-pressed={cat === c}
             onClick={() => setCat(c)}
           >
             {c}
@@ -290,49 +295,85 @@ export default function FeastEditor() {
       </div>
       <label className="search picker-search">
         <Search size={17} />
-        <input placeholder="搜索菜谱" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input
+          type="search"
+          aria-label="搜索家宴菜品"
+          placeholder="搜索菜谱"
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.preventDefault()
+          }}
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+        />
       </label>
       <div className="dish-picker">
-        {recipes
-          .filter(
-            (r) =>
-              (cat === '全部' || r.category === cat) &&
-              (!query || [r.name, r.category].some((t) => t.toLowerCase().includes(query))) &&
-              (!only || d.recipeIds.includes(r.id)),
-          )
-          .map((r) => (
-            <button
-              type="button"
-              key={r.id}
-              aria-pressed={d.recipeIds.includes(r.id)}
-              className={d.recipeIds.includes(r.id) ? 'selected' : ''}
-              onClick={() =>
-                setD((prev) => ({
-                  ...prev,
-                  recipeIds: prev.recipeIds.includes(r.id)
-                    ? prev.recipeIds.filter((x) => x !== r.id)
-                    : [...prev.recipeIds, r.id],
-                }))
-              }
-            >
-              <FoodImage versions={r.photos[0]?.versions} src={r.photos[0]?.url} alt={r.name} />
-              <div>
-                <strong>{r.name}</strong>
-                <small>{r.category}</small>
-              </div>
-              <span className="check-square">
-                {d.recipeIds.includes(r.id) && <Check size={15} />}
-              </span>
-            </button>
-          ))}
+        {choices.map((r) => (
+          <button
+            type="button"
+            key={r.id}
+            aria-pressed={d.recipeIds.includes(r.id)}
+            className={d.recipeIds.includes(r.id) ? 'selected' : ''}
+            onClick={() =>
+              setD((prev) => ({
+                ...prev,
+                recipeIds: prev.recipeIds.includes(r.id)
+                  ? prev.recipeIds.filter((x) => x !== r.id)
+                  : [...prev.recipeIds, r.id],
+              }))
+            }
+          >
+            <FoodImage
+              versions={r.photos[0]?.versions}
+              src={r.photos[0]?.url}
+              position={r.photos[0]?.position}
+              alt=""
+            />
+            <div>
+              <strong>{r.name}</strong>
+              <small>{r.category}</small>
+            </div>
+            <span className="check-square">
+              {d.recipeIds.includes(r.id) && <Check size={15} />}
+            </span>
+          </button>
+        ))}
       </div>
+      {!choices.length && (
+        <Empty
+          text={
+            !recipes.length
+              ? '还没有菜谱'
+              : only && !d.recipeIds.length
+                ? '还没有选菜'
+                : '没有符合条件的菜品'
+          }
+        >
+          {recipes.length ? (
+            <button
+              className="btn"
+              type="button"
+              onClick={() => {
+                setOnly(false)
+                setQ('')
+                setCat('全部')
+              }}
+            >
+              查看全部菜品
+            </button>
+          ) : (
+            <Link className="btn" to="/recipes/new">
+              记一道菜
+            </Link>
+          )}
+        </Empty>
+      )}
       {error && (
         <p role="alert" className="form-error">
           {error}
         </p>
       )}
       <div className="editor-bottom">
-        <span>已准备 {d.recipeIds.length} 道菜，等朋友来点。</span>
+        <span>已选 {d.recipeIds.length} 道菜</span>
         <button className="btn primary" disabled={busy}>
           {existing ? '保存修改' : '创建家宴，生成邀请'}
         </button>

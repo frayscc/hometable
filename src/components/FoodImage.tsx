@@ -58,6 +58,7 @@ function Picture({
   const queued = !priority && (!!versions || !!src?.startsWith('/api/media/'))
   const [ready, setReady] = useState(!queued)
   const [retry, setRetry] = useState(0)
+  const [loaded, setLoaded] = useState(false)
   const [legacy, setLegacy] = useState(false)
   const finish = useRef(() => {})
   useEffect(() => {
@@ -117,6 +118,7 @@ function Picture({
       ref={ref}
       key={retry}
       alt={ready ? alt : ''}
+      data-photo={loaded ? 'visible' : 'waiting'}
       decoding="async"
       loading={priority ? 'eager' : 'lazy'}
       fetchPriority={priority ? 'high' : 'auto'}
@@ -135,6 +137,7 @@ function Picture({
       }
       onLoad={(e) => {
         finish.current()
+        setLoaded(true)
         if (!v && !src.startsWith('/demo/')) setLegacy(transparent(e.currentTarget))
       }}
       onError={() => {

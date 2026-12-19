@@ -1,3 +1,4 @@
+import { PhotoGallery } from '../components/PhotoGallery'
 import { useState } from 'react'
 import { Link, useParams, useNavigate } from 'react-router-dom'
 import { ArrowLeft, Pencil, Heart, Clock3, Trash2, Expand } from 'lucide-react'
@@ -51,7 +52,7 @@ export default function RecipeDetail() {
   const { id } = useParams()
   const { recipes } = useStore()
   const r = recipes.find((r) => r.id === id)
-  const [photo, setPhoto] = useState<string>()
+  const [photo, setPhoto] = useState<number>()
   const [remove, setRemove] = useState(false)
   const nav = useNavigate()
   const toast = useToast()
@@ -64,7 +65,7 @@ export default function RecipeDetail() {
   return (
     <>
       <div className="detail-toolbar">
-        <Link to="/recipes" className="text-link">
+        <Link to="/recipes" state={{ resumeRecipes: true }} className="text-link">
           <ArrowLeft size={16} /> 回到菜谱
         </Link>
         <div>
@@ -92,7 +93,7 @@ export default function RecipeDetail() {
         <div className="detail-photos">
           <button
             className="cover-button"
-            onClick={() => r.photos[0] && setPhoto(r.photos[0].source ?? r.photos[0].url)}
+            onClick={() => setPhoto(0)}
             disabled={!r.photos.length}
             aria-label="查看封面大图"
           >
@@ -111,8 +112,12 @@ export default function RecipeDetail() {
             )}
           </button>
           <div className="photo-thumbs">
-            {r.photos.slice(1).map((p) => (
-              <button key={p.id} onClick={() => setPhoto(p.source ?? p.url)}>
+            {r.photos.slice(1).map((p, i) => (
+              <button
+                key={p.id}
+                aria-label={`查看第 ${i + 2} 张照片`}
+                onClick={() => setPhoto(i + 1)}
+              >
                 <FoodImage versions={p.versions} src={p.url} alt={r.name} />
               </button>
             ))}
@@ -168,10 +173,13 @@ export default function RecipeDetail() {
           )}
         </article>
       </div>
-      {photo && (
-        <Modal title={r.name} onClose={() => setPhoto(undefined)} wide>
-          <img className="lightbox" src={photo} alt={r.name} />
-        </Modal>
+      {photo !== undefined && r.photos[photo] && (
+        <PhotoGallery
+          title={r.name}
+          photos={r.photos}
+          initial={photo}
+          onClose={() => setPhoto(undefined)}
+        />
       )}
       {remove && (
         <Modal title="删除这篇料理手记？" onClose={() => setRemove(false)}>

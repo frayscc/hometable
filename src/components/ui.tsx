@@ -1,15 +1,28 @@
+import { createPortal } from 'react-dom'
 import { useToast } from './toast-context'
 import { FoodImage } from './FoodImage'
 export { FoodImage }
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ToastContext } from './toast-context'
 import type { ReactNode } from 'react'
-import { Utensils, X, Heart, ArrowUpRight } from 'lucide-react'
+import { X, Heart, ArrowUpRight } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import type { Recipe } from '../types'
 import { repository } from '../data/repository'
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [message, setMessage] = useState('')
+  const [layer, setLayer] = useState<Element>(document.body)
+  // Toasts must stay above the topmost native dialog, including confirmations
+  // that open or close while the notification is visible.
+  useLayoutEffect(() => {
+    if (!message) return
+    const update = () =>
+      setLayer([...document.querySelectorAll('dialog[open]')].at(-1) ?? document.body)
+    update()
+    const observer = new MutationObserver(update)
+    observer.observe(document.body, { childList: true, subtree: true, attributeFilter: ['open'] })
+    return () => observer.disconnect()
+  }, [message])
   useEffect(() => {
     if (!message) return
     const t = setTimeout(() => setMessage(''), 3500)
@@ -18,9 +31,12 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={setMessage}>
       {children}
-      <div className={`toast ${message ? 'visible' : ''}`} role="status">
-        {message}
-      </div>
+      {createPortal(
+        <div className={`toast ${message ? 'visible' : ''}`} role="status">
+          {message}
+        </div>,
+        message ? layer : document.body,
+      )}
     </ToastContext.Provider>
   )
 }
@@ -29,67 +45,41 @@ export function Modal({
   children,
   onClose,
   wide = false,
+  onKeyDown,
 }: {
   title: string
   children: ReactNode
   onClose: () => void
   wide?: boolean
+  onKeyDown?: React.KeyboardEventHandler<HTMLDialogElement>
 }) {
-  const ref = useRef<HTMLDivElement>(null)
-  const closeRef = useRef(onClose)
-  useEffect(() => {
-    closeRef.current = onClose
-  }, [onClose])
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement
-    const old = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    ref.current?.focus()
-    function key(e: KeyboardEvent) {
-      const modals = document.querySelectorAll('.modal')
-      if (modals[modals.length - 1] !== ref.current) return
-      if (e.key === 'Escape') closeRef.current()
-      if (e.key === 'Tab') {
-        const els = ref.current?.querySelectorAll<HTMLElement>(
-          'button,a,input,textarea,select,[tabindex="0"]',
-        )
-        if (!els?.length) return
-        const first = els[0],
-          last = els[els.length - 1]
-        if (
-          e.shiftKey &&
-          (document.activeElement === first || document.activeElement === ref.current)
-        ) {
-          e.preventDefault()
-          last.focus()
-        } else if (!e.shiftKey && document.activeElement === last) {
-          e.preventDefault()
-          first.focus()
-        }
-      }
-    }
-    document.addEventListener('keydown', key)
-    return () => {
-      document.body.style.overflow = old
-      document.removeEventListener('keydown', key)
-      previous?.focus()
-    }
+  const ref = useRef<HTMLDialogElement>(null)
+  const backdrop = useRef(false)
+  useLayoutEffect(() => {
+    const dialog = ref.current!
+    dialog.showModal()
+    return () => dialog.close()
   }, [])
   return (
-    <div
+    <dialog
+      ref={ref}
+      onKeyDown={onKeyDown}
+      aria-label={title}
       className="overlay"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose()
+      onCancel={(e) => {
+        // A gallery opened through a portal may have a parent recipe dialog.
+        e.stopPropagation()
+        e.preventDefault()
+        onClose()
+      }}
+      onPointerDown={(e) => {
+        backdrop.current = e.target === e.currentTarget
+      }}
+      onClick={(e) => {
+        if (backdrop.current && e.target === e.currentTarget) onClose()
       }}
     >
-      <div
-        className={`modal ${wide ? 'wide' : ''}`}
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        tabIndex={-1}
-        ref={ref}
-      >
+      <div className={`modal ${wide ? 'wide' : ''}`}>
         <div className="modal-head">
           <h2>{title}</h2>
           <button type="button" className="icon-btn" aria-label="关闭" onClick={onClose}>
@@ -98,7 +88,7 @@ export function Modal({
         </div>
         {children}
       </div>
-    </div>
+    </dialog>
   )
 }
 export function RecipeCard({
@@ -135,6 +125,7 @@ export function RecipeCard({
         {!selectable && (
           <button
             className={`favorite ${recipe.favorite ? 'active' : ''}`}
+            aria-pressed={recipe.favorite}
             aria-label={`${recipe.favorite ? '取消收藏' : '收藏'}${recipe.name}`}
             onClick={() =>
               repository
@@ -172,7 +163,21 @@ export function RecipeCard({
 export function Empty({ text, children }: { text: string; children?: ReactNode }) {
   return (
     <div className="empty">
-      <Utensils size={32} strokeWidth={1} />
+      <svg
+        className="empty-bowl"
+        width="88"
+        height="60"
+        viewBox="0 0 88 60"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M8 28q26 3 70 0M12 29q4 17 24 21l1 4q8 2 15 0l1-4q17-4 22-21M35 50q8 2 19 0M22 36q2 4 8 6M41 26 78 7M51 26l30-12" />
+        <path d="M30 20c5-5-5-7 2-14M21 22c4-3-3-6 1-10" opacity=".65" />
+      </svg>
       <h3>{text}</h3>
       {children}
     </div>

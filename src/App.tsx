@@ -1,6 +1,6 @@
 import { KitchenGate } from './components/KitchenGate'
 import { BrowserRouter, Routes, Route, Link, useLocation, useParams } from 'react-router-dom'
-import { Component, lazy, Suspense, useEffect, type ReactNode } from 'react'
+import { Component, lazy, Suspense, useLayoutEffect, type ReactNode } from 'react'
 import { Layout } from './components/Layout'
 import { ToastProvider, Empty } from './components/ui'
 const Home = lazy(() => import('./pages/Home'))
@@ -35,9 +35,41 @@ class PageBoundary extends Component<{ children: ReactNode }, { failed: boolean 
 }
 
 function ScrollReset() {
+  useLayoutEffect(() => {
+    const viewport = window.visualViewport
+    if (!viewport) return
+    const sync = () => {
+      if (viewport.scale !== 1) return
+      const root = document.documentElement
+      const keyboard = innerHeight - viewport.height > 120
+      root.toggleAttribute('data-keyboard', keyboard)
+      if (keyboard) {
+        root.style.setProperty('--keyboard-height', viewport.height + 'px')
+        root.style.setProperty('--keyboard-top', viewport.offsetTop + 'px')
+      } else {
+        root.style.removeProperty('--keyboard-height')
+        root.style.removeProperty('--keyboard-top')
+      }
+    }
+    sync()
+    viewport.addEventListener('resize', sync)
+    viewport.addEventListener('scroll', sync)
+    return () => {
+      viewport.removeEventListener('resize', sync)
+      viewport.removeEventListener('scroll', sync)
+    }
+  }, [])
+
   const { pathname } = useLocation()
-  useEffect(() => {
-    window.scrollTo(0, 0)
+  useLayoutEffect(() => {
+    const old = history.scrollRestoration
+    history.scrollRestoration = 'manual'
+    return () => {
+      history.scrollRestoration = old
+    }
+  }, [])
+  useLayoutEffect(() => {
+    if (pathname !== '/recipes' && pathname !== '/recipes/') window.scrollTo(0, 0)
   }, [pathname])
   return null
 }

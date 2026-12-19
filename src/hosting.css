@@ -1,0 +1,334 @@
+/* 家宴目录与邀请函 */
+.journal :is(.feast-card-copy, .feast-detail-hero, .friend-order, .host-dish, .dish-picker) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.journal .feast-card-copy h2,
+.journal .feast-detail-hero h1,
+.host-dish h3,
+.friend-order .ordered-dishes > a > span {
+  text-wrap: balance;
+}
+.journal .feast-card-copy > div {
+  border: 0;
+  padding: 0;
+}
+.journal .feast-detail-hero > div:last-child {
+  min-width: 0;
+  align-self: center;
+}
+.journal .feast-detail-hero h1 {
+  font-size: clamp(30px, 3vw, 45px);
+  line-height: 1.3;
+  margin-block: 12px;
+}
+.host-status,
+.journal .feast-info {
+  display: flex;
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 8px 18px;
+}
+.host-status time {
+  font-size: 14px;
+  color: var(--muted);
+}
+.journal .feast-info {
+  margin-top: 16px;
+}
+.journal .feast-info > span {
+  font-size: 15px;
+}
+.journal :is(.host-filters, .feast-tabs) button.active {
+  color: var(--olive-dark);
+  font-weight: 500;
+}
+.journal .feast-tabs {
+  margin: 22px 0;
+}
+
+/* 每位朋友的点单及备注 */
+.friend-heading > div {
+  min-width: 0;
+}
+.friend-heading > span:last-child {
+  flex: none;
+}
+.journal .order-note p {
+  color: var(--ink);
+  white-space: pre-wrap;
+}
+.friend-orders > .empty {
+  grid-column: 1 / -1;
+}
+.journal .ordered-dishes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.journal .ordered-dishes > a {
+  width: auto;
+}
+.retired-dish {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 4px;
+  color: var(--muted);
+}
+
+/* 汇总与最终菜单共用一条可点击的菜谱链接和独立操作区。 */
+.host-menu-heading,
+.journal .summary-list > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 24px;
+}
+.host-menu-heading {
+  gap: 8px;
+}
+.host-menu-heading h2 {
+  font-size: clamp(26px, 3vw, 34px);
+  line-height: 1.3;
+  text-wrap: balance;
+}
+.host-menu-heading button,
+.host-dish-meta > span:last-child,
+.host-dish:hover h3 {
+  color: var(--olive);
+}
+.journal .summary-list > div {
+  padding-block: 20px;
+}
+.host-dish {
+  display: grid;
+  grid-template-columns: clamp(92px, 9vw, 120px) minmax(0, 1fr);
+  align-items: center;
+  gap: 20px;
+}
+.host-dish :is(img, .placeholder) {
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  aspect-ratio: var(--dish-ratio);
+}
+.host-dish h3 {
+  display: block;
+  font: 26px/1.35 var(--serif);
+}
+.host-dish p {
+  font-size: 16px;
+  line-height: 1.65;
+}
+.host-dish-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+.host-dish-meta > span:last-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
+}
+.host-controls,
+.host-controls .quantity {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.host-controls .quantity {
+  gap: 6px;
+  font-size: 16px;
+}
+.host-controls .quantity span {
+  min-width: 50px;
+  text-align: center;
+}
+.host-controls .quantity button,
+.host-controls .icon-btn {
+  color: var(--olive-dark);
+  border-radius: 50%;
+}
+.host-controls .quantity button:enabled:hover,
+.host-controls .icon-btn:hover {
+  background: var(--secondary);
+}
+.host-controls .quantity button:disabled {
+  opacity: 0.45;
+}
+.host-controls .btn.active {
+  color: var(--olive-dark);
+  background: transparent;
+  border-color: transparent;
+}
+.host-controls .btn.active:hover {
+  background: var(--secondary);
+}
+.host-controls strong {
+  margin: 0;
+  font-size: 24px;
+}
+.host-controls strong small {
+  font:
+    15px/1.6 system-ui,
+    sans-serif;
+}
+.journal .add-final summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  min-height: 44px;
+  font-size: 16px;
+  list-style: none;
+}
+.add-final summary::-webkit-details-marker {
+  display: none;
+}
+.add-final[open] summary svg {
+  transform: rotate(45deg);
+}
+.add-final .btn {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-align: left;
+}
+.add-final .btn svg {
+  flex: none;
+}
+.modal:has(.host-menu-actions) h2 {
+  max-height: 32dvh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.host-menu-actions {
+  display: grid;
+}
+.host-menu-actions .text-link {
+  gap: 12px;
+  font-size: 16px;
+  min-height: 52px;
+  border-top: 1px solid var(--line);
+}
+.host-menu-actions button {
+  color: var(--seal);
+}
+
+/* 家宴编辑与邀请管理 */
+.journal :is(.host-editor, .link-management) .quick-dates {
+  flex-wrap: wrap;
+}
+.journal .quick-dates button,
+.host-editor .checkbox-label {
+  min-height: 44px;
+}
+.host-editor .category-tabs button {
+  min-width: 44px;
+}
+.host-editor .picker-search {
+  border-bottom: 1px solid var(--line);
+}
+.host-editor .picker-search input {
+  flex: 1;
+  font-size: 16px;
+}
+.host-editor .dish-picker > button > div {
+  min-width: 0;
+}
+.host-editor .dish-picker :is(img, .placeholder) {
+  aspect-ratio: var(--dish-ratio);
+  height: auto;
+  min-height: 0;
+}
+.host-editor .feast-fields input {
+  font-size: 16px;
+}
+@media (max-width: 760px) {
+  .journal .feast-detail-hero {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .journal .feast-detail-hero > :is(img, .placeholder) {
+    height: clamp(154px, 49vw, 256px);
+    max-height: none;
+    min-height: 0;
+  }
+  .journal .feast-detail-hero > div:last-child {
+    padding: 20px;
+  }
+  .journal .feast-detail-hero h1 {
+    font-size: clamp(29px, 8.7vw, 37px);
+  }
+  .journal .feast-detail-hero p {
+    line-height: 1.75;
+  }
+  .journal .feast-info {
+    gap: 6px 14px;
+  }
+  .host-status {
+    gap: 4px 12px;
+  }
+  .journal :is(.host-filters, .feast-tabs) {
+    justify-content: space-between;
+    gap: 8px;
+    margin-right: 0;
+  }
+  .journal .feast-tabs {
+    margin-block: 12px 16px;
+  }
+  .journal .summary-list > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    padding-block: 18px;
+  }
+  .host-dish {
+    grid-template-columns: clamp(84px, 24vw, 110px) minmax(0, 1fr);
+    gap: 14px;
+  }
+  .host-dish h3 {
+    font-size: 23px;
+  }
+  .host-dish p {
+    margin-top: 4px;
+    font-size: 15px;
+  }
+  .host-controls {
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .host-controls .btn {
+    min-height: 44px;
+    padding: 8px 16px;
+    font-size: 15px;
+  }
+}
+@media (max-width: 650px) {
+  .host-editor .dish-picker {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .host-editor .dish-picker > button {
+    align-content: flex-start;
+  }
+  .host-editor .dish-picker .check-square {
+    position: absolute;
+    top: 15px;
+    right: 15px;
+    width: 24px;
+    height: 24px;
+  }
+  .host-editor .dish-picker button:not(.selected) .check-square {
+    background: var(--paper);
+  }
+}
+@media (max-width: 369px) {
+  .journal :is(.host-filters, .feast-tabs) button {
+    font-size: 15px;
+  }
+  .journal .ordered-dishes {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

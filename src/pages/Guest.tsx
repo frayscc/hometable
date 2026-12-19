@@ -1,15 +1,19 @@
+import { ZoomPhoto } from '../components/PhotoGallery'
 import { feastPhoto } from '../data/feastPhoto'
 import { connected, request } from '../data/api'
 import { useState, useEffect } from 'react'
-import { Link, useParams, useLocation, useNavigate } from 'react-router-dom'
+import { Link, Navigate, useParams, useLocation, useNavigate } from 'react-router-dom'
 import {
   ArrowRight,
   ArrowLeft,
+  ArrowRightLeft,
   Check,
   Plus,
   Minus,
   Search,
   CalendarDays,
+  Clock3,
+  ChevronUp,
   Pencil,
   X,
   Utensils,
@@ -23,10 +27,20 @@ import {
   refreshInvite,
   acceptReceipt,
 } from '../data/repository'
-import type { GuestState, Receipt, Recipe } from '../types'
+import type { GuestState, Receipt } from '../types'
 import { FoodImage, Modal, Empty } from '../components/ui'
 import { useToast } from '../components/toast-context'
 import { Brand, DevDock } from '../components/Layout'
+
+function cutoff(value: string) {
+  return new Date(value).toLocaleString('zh-CN', {
+    month: 'long',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
 export default function Guest() {
   const { token } = useParams()
   const store = useStore()
@@ -38,7 +52,8 @@ export default function Guest() {
   const [error, setError] = useState('')
   const [q, setQ] = useState('')
   const [cat, setCat] = useState('全部')
-  const [detail, setDetail] = useState<Recipe>()
+  const [detailId, setDetailId] = useState('')
+  const [swapId, setSwapId] = useState('')
   const [rename, setRename] = useState(false)
   const [, setClock] = useState(() => Date.now())
   const [submitting, setSubmitting] = useState(false)
@@ -120,12 +135,14 @@ export default function Guest() {
         }
         s.guests[feast!.id] = { ...old, ...patch }
       })
+      return true
     } catch {
       toast('本地保存失败，请检查浏览器存储空间。')
+      return false
     }
   }
   async function enter() {
-    if (connected && g?.submitted && !rename) {
+    if (g?.submitted && !rename) {
       nav(`/invite/${token}/success`)
       return
     }
@@ -163,7 +180,7 @@ export default function Guest() {
       }
       return
     }
-    updateGuest({ nickname: name })
+    if (!updateGuest({ nickname: name })) return
     setError('')
     if (rename) {
       setRename(false)
@@ -179,29 +196,50 @@ export default function Guest() {
         })
     } else nav(`/invite/${token}/${g?.submitted ? 'success' : 'menu'}`)
   }
-  const available = store.recipes.filter((r) => feast.recipeIds.includes(r.id))
-  const selected = (g?.recipeIds ?? []).filter((id) => feast.recipeIds.includes(id))
-  const selectedRecipes = available.filter((r) => selected.includes(r.id))
+  const recipes = new Map(store.recipes.map((r) => [r.id, r]))
+  const available = feast.recipeIds.flatMap((id) => recipes.get(id) ?? [])
+  const offered = new Map(available.map((r) => [r.id, r]))
+  const selected = (g?.recipeIds ?? []).filter((id) => offered.has(id))
+  const selectedRecipes = selected.map((id) => offered.get(id)!)
+  const detail = offered.get(detailId)
+  const full = feast.max > 0 && selected.length === feast.max
+  const over = feast.max > 0 && selected.length > feast.max
+  const locked = Boolean(g?.submitted && !feast.allowEdit)
+  const swap = full && !locked && !selected.includes(swapId) ? offered.get(swapId) : undefined
+  const categories = [
+    '全部',
+    ...store.categories.filter((c) => available.some((r) => r.category === c)),
+  ]
+  const category = categories.includes(cat) ? cat : '全部'
   const query = q.trim().toLowerCase()
   const filteredDishes = available.filter(
     (r) =>
-      (cat === '全部' || r.category === cat) &&
+      (category === '全部' || r.category === category) &&
       (!query || [r.name, r.intro].some((t) => (t || '').toLowerCase().includes(query))),
   )
-  const locked = Boolean(g?.submitted && !feast.allowEdit)
   function toggle(id: string) {
     if (submitting || !feast!.recipeIds.includes(id)) return
     if (locked) {
       toast('这次点菜单已收好，如需修改请联系主人。')
       return
     }
-    if (!selected.includes(id) && feast!.max && selected.length >= feast!.max) {
-      toast(`这次最多选 ${feast!.max} 道菜，把其他胃口留给惊喜吧。`)
-      return
+    if (!selected.includes(id)) {
+      if (over) return setPreviewOnly(true)
+      if (full) {
+        toast('')
+        return setSwapId(id)
+      }
     }
-    updateGuest({
+    setError('')
+    return updateGuest({
       recipeIds: selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id],
     })
+  }
+  function confirmSelection() {
+    toast('')
+    setPreviewOnly(false)
+    setError('')
+    nav(`/invite/${token}/confirm`)
   }
   async function submit() {
     if (submitting) return
@@ -238,7 +276,7 @@ export default function Guest() {
           },
         )
         if (!acceptReceipt(f!.token, receipt)) return
-        nav(`/invite/${token}/success`)
+        nav(`/invite/${token}/success`, { replace: true })
         return
       }
       repository.update((s) => {
@@ -259,7 +297,7 @@ export default function Guest() {
         guest.submitted = true
         guest.receipt = structuredClone(order)
       })
-      nav(`/invite/${token}/success`)
+      nav(`/invite/${token}/success`, { replace: true })
     } catch (e) {
       if (connected && token) void refreshInvite(token).catch(() => {})
       setError(e instanceof Error ? e.message : '提交未保存，请重试。')
@@ -276,22 +314,26 @@ export default function Guest() {
         <div className="invitation-copy">
           <h1>{feast.name}</h1>
           <div className="invitation-date">
-            <CalendarDays size={17} />
-            {formatDate(feast.date, true)}
+            <CalendarDays aria-hidden size={17} />
+            <span>开饭时间</span>
+            <time dateTime={feast.date || undefined}>{formatDate(feast.date, true)}</time>
+            <Clock3 aria-hidden size={17} />
+            <span>点菜截止</span>
+            <time dateTime={deadline}>{cutoff(feast.deadline)}</time>
           </div>
           <p className="welcome-words">{feast.welcome}</p>
           <div className="invite-signature">—— {store.host}</div>
           <label>
-            怎么称呼你？
+            {g?.submitted ? '你的昵称' : '怎么称呼你？'}
             <input
               aria-label="你的昵称"
-              value={connected && g?.submitted ? g.nickname : nickname}
+              value={g?.submitted ? g.nickname : nickname}
               maxLength={20}
               onChange={(e) => setNickname(e.target.value)}
-              placeholder="输入你想让我看到的昵称"
-              readOnly={connected && g?.submitted}
+              placeholder="输入昵称"
+              readOnly={g?.submitted}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') void enter()
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) void enter()
               }}
             />
           </label>
@@ -313,44 +355,47 @@ export default function Guest() {
     const note = receipt?.note ?? g?.note
     return shell(
       <main className="guest-success">
-        <span className="success-mark">
-          <Check size={30} strokeWidth={1.4} />
-        </span>
-        <span className="eyebrow">{demo ? '小林' : g?.nickname}，心意收到了</span>
-        <h1>点好啦，等你来吃饭。</h1>
-        <p>
-          想吃的菜已经记下，
-          <br />
-          下一件事，就是坐在一起好好吃顿饭。
-        </p>
-        <div className="success-ticket">
-          <span className="eyebrow">{feast.name}</span>
-          <h3>{formatDate(feast.date, true)}</h3>
-          <div>
+        <section className="success-ticket">
+          <p className="receipt-greeting">{demo ? '小林' : receipt?.nickname || g?.nickname}，</p>
+          <h1 aria-label="点好啦，等你来吃饭。">
+            <span>点好啦，</span>
+            <span>等你来吃饭。</span>
+          </h1>
+          <h2>{feast.name}</h2>
+          <time dateTime={feast.date || undefined}>{formatDate(feast.date, true)}</time>
+          <ul aria-label="已提交的菜品">
             {shown.map((id) => (
-              <span key={id}>
-                {receipt?.recipeNames?.[id] ??
-                  available.find((r) => r.id === id)?.name ??
-                  '已移除的菜谱'}
-              </span>
+              <li key={id}>
+                {receipt?.recipeNames?.[id] ?? offered.get(id)?.name ?? '已移除的菜谱'}
+              </li>
             ))}
+          </ul>
+          {note && <p className="receipt-note">小叮嘱：{note}</p>}
+          <div className="receipt-signature">
+            {store.host}
+            <span aria-hidden>收悉</span>
           </div>
-          {note && <p>小叮嘱：{note}</p>}
-        </div>
+        </section>
         <div className="success-actions">
-          {feast.allowEdit && (
-            <Link className="btn primary" to={`/invite/${token}/menu`}>
-              再调整一下 <Pencil size={15} />
-            </Link>
-          )}
-          <Link className="btn" to={`/invite/${token}/menu`}>
-            回菜单看看
+          <Link className="text-link" to={`/invite/${token}/menu`}>
+            {feast.allowEdit ? (
+              <>
+                再调整一下 <Pencil size={15} />
+              </>
+            ) : (
+              <>
+                回菜单看看 <ArrowRight size={16} />
+              </>
+            )}
           </Link>
         </div>
-        {!feast.allowEdit && <p className="muted">如需修改，请直接联系主人。</p>}
+        <p className="muted">
+          {feast.allowEdit ? cutoff(feast.deadline) + ' 前可修改' : '如需修改，请直接联系主人。'}
+        </p>
       </main>,
     )
   }
+  if (isConfirm && locked) return <Navigate replace to={`/invite/${token}/success`} />
   return shell(
     <main className={`guest-menu ${isConfirm ? 'confirm-page' : ''}`}>
       <Link className="text-link" to={`/invite/${token}${isConfirm ? '/menu' : ''}`}>
@@ -358,22 +403,29 @@ export default function Guest() {
         {isConfirm ? '再看看菜单' : '回到邀请函'}
       </Link>
       <div className="guest-menu-heading">
-        <h1>{isConfirm ? '确认一下，这次想吃的' : feast.name}</h1>
+        <h1>{isConfirm ? '确认点菜单' : feast.name}</h1>
         <p>
-          {formatDate(feast.date, true)}
-          <span> / </span>
-          {g?.nickname}
-          <button
-            aria-label="修改昵称"
-            disabled={submitting || (connected && locked)}
-            onClick={() => {
-              setNickname(g?.nickname || '')
-              setError('')
-              setRename(true)
-            }}
-          >
-            <Pencil size={13} />
-          </button>
+          {isConfirm || locked ? (
+            <time dateTime={feast.date || undefined}>{formatDate(feast.date, true)}</time>
+          ) : (
+            <time dateTime={deadline}>{cutoff(feast.deadline)} 截止点菜</time>
+          )}
+          <span className="guest-name">
+            {g?.nickname}
+            {!locked && (
+              <button
+                aria-label="修改昵称"
+                disabled={submitting}
+                onClick={() => {
+                  setNickname(g?.nickname || '')
+                  setError('')
+                  setRename(true)
+                }}
+              >
+                <Pencil size={16} />
+              </button>
+            )}
+          </span>
         </p>
       </div>
       {isConfirm ? (
@@ -395,12 +447,18 @@ export default function Guest() {
                 </button>
               </div>
             ))}
-            {!selectedRecipes.length && <Empty text="还没有选菜，回去看看吧。" />}
+            {!selectedRecipes.length && (
+              <Empty text="还没有选菜。">
+                <Link className="btn" to={`/invite/${token}/menu`}>
+                  返回选菜
+                </Link>
+              </Empty>
+            )}
           </div>
           <label>
-            有什么想叮嘱我的？
+            忌口与叮嘱（选填）
             <textarea
-              rows={4}
+              rows={3}
               maxLength={500}
               placeholder="不吃辣、不吃香菜，或是食材过敏…都可以告诉我。"
               value={g?.note || ''}
@@ -408,7 +466,11 @@ export default function Guest() {
               onChange={(e) => updateGuest({ note: e.target.value })}
             />
           </label>
-          <p className="muted">忌口与过敏信息，请一定告诉主人。</p>
+          {over && (
+            <p className="form-error" role="alert">
+              这次最多选 {feast.max} 道，请再移除 {selected.length - feast.max} 道。
+            </p>
+          )}
           {error && (
             <p role="alert" className="form-error">
               {error}
@@ -417,7 +479,7 @@ export default function Guest() {
           <button
             className="btn primary full"
             onClick={() => void submit()}
-            disabled={submitting || !selectedRecipes.length || locked}
+            disabled={submitting || !selectedRecipes.length || over}
           >
             {submitting ? '正在收好你的菜单…' : '就这些，告诉主人'}
             <ArrowRight size={17} />
@@ -427,11 +489,13 @@ export default function Guest() {
         <>
           <div className="guest-menu-tools">
             <div className="category-tabs">
-              {[
-                '全部',
-                ...store.categories.filter((c) => available.some((r) => r.category === c)),
-              ].map((c) => (
-                <button key={c} onClick={() => setCat(c)} className={cat === c ? 'active' : ''}>
+              {categories.map((c) => (
+                <button
+                  key={c}
+                  onClick={() => setCat(c)}
+                  aria-pressed={category === c}
+                  className={category === c ? 'active' : ''}
+                >
                   {c}
                 </button>
               ))}
@@ -439,6 +503,7 @@ export default function Guest() {
             <label className="search">
               <Search size={17} />
               <input
+                type="search"
                 aria-label="搜索菜单"
                 placeholder="找一道想吃的菜"
                 value={q}
@@ -446,19 +511,13 @@ export default function Guest() {
               />
             </label>
           </div>
-          <p className="guest-selection-note">
-            {locked
-              ? '主人已经收好你的点菜单。'
-              : feast.max
-                ? `挑 ${feast.max} 道以内喜欢的，其他的留给惊喜。`
-                : '把想吃的都选上吧。'}
-          </p>
+          {locked && <p className="guest-selection-note">已提交，如需修改请联系主人。</p>}
           <div className="guest-dish-grid">
             {filteredDishes.map((r) => (
               <article key={r.id} className={selected.includes(r.id) ? 'selected' : ''}>
                 <button
                   className="guest-dish-photo"
-                  onClick={() => setDetail(r)}
+                  onClick={() => setDetailId(r.id)}
                   aria-label={`查看${r.name}`}
                 >
                   <FoodImage
@@ -467,53 +526,96 @@ export default function Guest() {
                     alt={r.name}
                     position={r.photos[0]?.position}
                   />
-                  {selected.includes(r.id) && (
+                  {locked && selected.includes(r.id) && (
                     <span className="selection-badge">
                       <Check size={14} />
-                      想吃这道
+                      已点
                     </span>
                   )}
                 </button>
                 <div className="guest-dish-caption">
                   <div>
                     <h3>
-                      <button onClick={() => setDetail(r)}>{r.name}</button>
+                      <button onClick={() => setDetailId(r.id)}>{r.name}</button>
                     </h3>
                   </div>
-                  <button
-                    className={`select-btn ${selected.includes(r.id) ? 'checked' : ''}`}
-                    aria-label={`${selected.includes(r.id) ? '取消' : '选择'}${r.name}`}
-                    onClick={() => toggle(r.id)}
-                    disabled={locked}
-                  >
-                    {selected.includes(r.id) ? <Check size={18} /> : <Plus size={19} />}
-                  </button>
+                  {!locked && (
+                    <button
+                      className={`select-btn ${selected.includes(r.id) ? 'checked' : ''}`}
+                      aria-label={`${selected.includes(r.id) ? '取消' : '选择'}${r.name}`}
+                      onClick={() => toggle(r.id)}
+                      aria-pressed={selected.includes(r.id)}
+                      aria-haspopup={full && !selected.includes(r.id) ? 'dialog' : undefined}
+                    >
+                      {selected.includes(r.id) ? (
+                        <Check size={20} />
+                      ) : full ? (
+                        <ArrowRightLeft size={18} />
+                      ) : (
+                        <Plus size={21} />
+                      )}
+                    </button>
+                  )}
                 </div>
               </article>
             ))}
           </div>
-          {!filteredDishes.length && <Empty text="换个关键词，再找找想吃的。" />}
+          {!filteredDishes.length && (
+            <Empty text={available.length ? '没有找到这道菜。' : '主人还在准备菜单。'}>
+              {!!available.length && (
+                <button
+                  className="btn"
+                  onClick={() => {
+                    setQ('')
+                    setCat('全部')
+                  }}
+                >
+                  看全部菜品
+                </button>
+              )}
+            </Empty>
+          )}
           <div className="guest-bottom-bar">
-            <button onClick={() => setPreviewOnly(true)}>
-              <span className="selected-count">{selectedRecipes.length}</span>
-              <div>
-                道想吃的菜
-                <small>
-                  查看已选 <ArrowRight size={12} />
-                </small>
-              </div>
-            </button>
-            <button
-              className="btn primary"
-              disabled={!selectedRecipes.length || locked}
-              onClick={() => nav(`/invite/${token}/confirm`)}
-            >
-              选好了，下一步 <ArrowRight size={17} />
-            </button>
+            {locked ? (
+              <Link className="btn primary full" to={`/invite/${token}/success`}>
+                查看我的点单 <ArrowRight size={17} />
+              </Link>
+            ) : (
+              <>
+                <button
+                  className="guest-summary"
+                  aria-haspopup="dialog"
+                  disabled={!selected.length}
+                  onClick={() => {
+                    toast('')
+                    setPreviewOnly(true)
+                  }}
+                >
+                  <span aria-live="polite" aria-atomic="true">
+                    已选 <span className="selected-count">{selected.length}</span>
+                    {feast.max > 0 && <> / {feast.max}</>} 道
+                  </span>
+                  <ChevronUp size={16} aria-hidden />
+                </button>
+                {over ? (
+                  <button className="btn primary" onClick={() => setPreviewOnly(true)}>
+                    再减 {selected.length - feast.max} 道
+                  </button>
+                ) : (
+                  <button
+                    className="btn primary"
+                    disabled={!selected.length}
+                    onClick={confirmSelection}
+                  >
+                    选好了，下一步 <ArrowRight size={17} />
+                  </button>
+                )}
+              </>
+            )}
           </div>
         </>
       )}
-      {rename && (
+      {rename && !locked && (
         <Modal
           title="怎么称呼你？"
           onClose={() => {
@@ -528,7 +630,7 @@ export default function Guest() {
               maxLength={20}
               onChange={(e) => setNickname(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') void enter()
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) void enter()
               }}
             />
           </label>
@@ -539,57 +641,98 @@ export default function Guest() {
         </Modal>
       )}
       {detail && (
-        <Modal title={detail.name} onClose={() => setDetail(undefined)}>
-          <FoodImage
-            large
-            priority
-            className="guest-detail-photo"
-            versions={detail.photos[0]?.versions}
-            src={detail.photos[0]?.url}
-            alt={detail.name}
-          />
-          <p>{detail.intro}</p>
-          <button
-            className="btn primary full"
-            onClick={() => {
-              toggle(detail.id)
-              setDetail(undefined)
-            }}
-          >
-            {selected.includes(detail.id) ? '先不选这道' : '想吃这道菜'}
-          </button>
+        <Modal title={detail.name} onClose={() => setDetailId('')}>
+          <ZoomPhoto src={detail.photos[0]?.url} name={detail.name}>
+            <FoodImage
+              large
+              priority
+              className="guest-detail-photo"
+              versions={detail.photos[0]?.versions}
+              src={detail.photos[0]?.url}
+              position={detail.photos[0]?.position}
+              alt={detail.name}
+            />
+          </ZoomPhoto>
+          {detail.intro && <p>{detail.intro}</p>}
+          {!locked && (
+            <button
+              className="btn primary full"
+              onClick={() => {
+                toggle(detail.id)
+                setDetailId('')
+              }}
+            >
+              {selected.includes(detail.id)
+                ? '先不选这道'
+                : full
+                  ? '已选满，换成这道'
+                  : over
+                    ? '调整已选'
+                    : '想吃这道菜'}
+            </button>
+          )}
         </Modal>
       )}
-      {previewOnly && (
+      {(previewOnly || swap) && !locked && (
         <Modal
-          title={`想吃的 ${selectedRecipes.length} 道菜`}
-          onClose={() => setPreviewOnly(false)}
+          title={swap ? '换掉哪一道？' : `已选 ${selected.length} 道菜`}
+          onClose={() => {
+            setPreviewOnly(false)
+            setSwapId('')
+          }}
         >
+          {swap && (
+            <p className="guest-swap-note">
+              已选满 {feast.max} 道，点一道换成「{swap.name}」。
+            </p>
+          )}
+          {over && (
+            <p className="guest-swap-note">
+              这次最多选 {feast.max} 道，请再移除 {selected.length - feast.max} 道。
+            </p>
+          )}
           <div className="selected-list">
             {selectedRecipes.map((r) => (
               <div key={r.id}>
                 <FoodImage versions={r.photos[0]?.versions} src={r.photos[0]?.url} alt={r.name} />
                 <span>{r.name}</span>
-                <button
-                  className="icon-btn"
-                  aria-label={`取消${r.name}`}
-                  onClick={() => toggle(r.id)}
-                >
-                  <Minus size={17} />
-                </button>
+                {swap ? (
+                  <button
+                    className="swap-dish"
+                    aria-label={`用${swap.name}换掉${r.name}`}
+                    onClick={() => {
+                      const recipeIds = selected.map((id) => (id === r.id ? swap.id : id))
+                      if (!updateGuest({ recipeIds })) return
+                      setSwapId('')
+                      toast(`已换成${swap.name}`)
+                    }}
+                  >
+                    <ArrowRightLeft size={17} />
+                    换掉
+                  </button>
+                ) : (
+                  <button
+                    className="icon-btn"
+                    aria-label={`取消${r.name}`}
+                    onClick={() => {
+                      if (toggle(r.id) && selected.length === 1) setPreviewOnly(false)
+                    }}
+                  >
+                    <Minus size={17} />
+                  </button>
+                )}
               </div>
             ))}
           </div>
-          <button
-            className="btn primary full"
-            disabled={!selectedRecipes.length || locked}
-            onClick={() => {
-              setPreviewOnly(false)
-              nav(`/invite/${token}/confirm`)
-            }}
-          >
-            确认这些菜 <ArrowRight size={16} />
-          </button>
+          {previewOnly && (
+            <button
+              className="btn primary full"
+              disabled={!selected.length || over}
+              onClick={confirmSelection}
+            >
+              确认这些菜 <ArrowRight size={16} />
+            </button>
+          )}
         </Modal>
       )}
     </main>,

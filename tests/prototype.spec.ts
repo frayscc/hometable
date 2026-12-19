@@ -84,6 +84,8 @@ test('访客：昵称必填、最多选菜数、同名访客独立与禁止修�
   for (const name of ['宫保鸡丁', '糖醋里脊', '麻婆豆腐', '宫保鲜虾', '紫菜蛋花汤', '香菇鸡肉粥'])
     await page.getByRole('button', { name: `选择${name}`, exact: true }).click()
   await expect(page.locator('.selected-count')).toHaveText('5')
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await page.getByRole('button', { name: '关闭', exact: true }).click()
   await page.getByRole('button', { name: '选好了，下一步' }).click()
   await page.getByRole('button', { name: '就这些，告诉主人' }).click()
   await page.goto('/feasts/f1')
@@ -92,7 +94,8 @@ test('访客：昵称必填、最多选菜数、同名访客独立与禁止修�
   await page.getByLabel('允许朋友修改点菜单').uncheck()
   await page.getByRole('button', { name: '保存家宴', exact: true }).click()
   await page.goto('/invite/saturday-table/menu')
-  await expect(page.getByRole('button', { name: '选好了，下一步' })).toBeDisabled()
+  await expect(page.getByRole('link', { name: '查看我的点单' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '选好了，下一步' })).toHaveCount(0)
 })
 test('响应式：各核心页面无横向溢出，摄影正常加载；保存桌面与手机截图', async ({ page }) => {
   const errors: string[] = []
@@ -185,7 +188,11 @@ test('阅读边界：长菜名、长做法、100道菜、60份点单与空列表
     localStorage.setItem(key, JSON.stringify(s))
   })
   await page.goto('/recipes')
-  await expect(page.getByRole('heading', { name: '还没找到这道味道' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '从第一道拿手菜开始' })).toBeVisible()
+  await expect(page.getByRole('link', { name: '写第一篇手记' })).toHaveAttribute(
+    'href',
+    '/recipes/new',
+  )
   await page.goto('/feasts/f1')
   await expect(page.getByRole('heading', { name: '邀请已经备好，等朋友来点菜。' })).toBeVisible()
 })

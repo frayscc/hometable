@@ -18,31 +18,32 @@ export default function Feasts() {
   )
   return (
     <>
-      <PageTitle
-        eyebrow="围坐一桌，就是好时光"
-        title="我的家宴"
-        description="把想念的人，约到餐桌旁。"
-      >
+      <PageTitle title="我的家宴">
         <Link to="/feasts/new" className="btn primary">
           <Plus size={17} />
           邀朋友来吃饭
         </Link>
       </PageTitle>
-      <div className="category-tabs">
+      <div className="category-tabs host-filters" role="group" aria-label="筛选家宴">
         {['全部家宴', '开放点菜', '已关闭', '往日相聚'].map((t) => (
-          <button key={t} className={filter === t ? 'active' : ''} onClick={() => setFilter(t)}>
+          <button
+            key={t}
+            aria-pressed={filter === t}
+            className={filter === t ? 'active' : ''}
+            onClick={() => setFilter(t)}
+          >
             {t}
           </button>
         ))}
       </div>
       <div className="feast-grid">
-        {filtered.map((f) => (
+        {filtered.map((f, index) => (
           <Link className="feast-card" key={f.id} to={`/feasts/${f.id}`}>
             <div className="feast-card-image">
-              <FoodImage {...feastPhoto(f, recipes)} alt={f.name} />
+              <FoodImage priority={index === 0} {...feastPhoto(f, recipes)} alt="" />
               <span className={`status ${inviteStatus(f) === 'valid' ? '' : 'quiet'}`}>
                 {inviteStatus(f) === 'valid'
-                  ? '开放点菜中'
+                  ? '开放点菜'
                   : f.status === 'closed'
                     ? '邀请已关闭'
                     : '已结束'}
@@ -54,11 +55,10 @@ export default function Feasts() {
                 {formatDate(f.date, true)}
               </span>
               <h2>{f.name}</h2>
-              <p>{f.welcome.split('\n')[0]}</p>
               <div>
                 <span>
                   <Users size={15} />
-                  {orders.filter((o) => o.feastId === f.id).length} 份朋友的点菜单
+                  {orders.filter((o) => o.feastId === f.id).length} 人已点菜
                 </span>
                 <ArrowUpRight size={20} />
               </div>
@@ -67,10 +67,16 @@ export default function Feasts() {
         ))}
       </div>
       {!filtered.length && (
-        <Empty text="这一页，还在等下一次相聚">
-          <Link to="/feasts/new" className="btn">
-            创建一场家宴
-          </Link>
+        <Empty text={feasts.length ? '没有符合条件的家宴' : '还没有家宴'}>
+          {feasts.length ? (
+            <button className="btn" onClick={() => setFilter('全部家宴')}>
+              查看全部家宴
+            </button>
+          ) : (
+            <Link to="/feasts/new" className="btn">
+              创建一场家宴
+            </Link>
+          )}
         </Empty>
       )}
     </>
