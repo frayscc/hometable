@@ -1,3 +1,4 @@
+import { devices, deviceLabel } from './devices'
 import type { Context, Hono } from 'hono'
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
 import {
@@ -104,12 +105,15 @@ async function freshSession(c: Ctx) {
 async function allowed(c: Ctx) {
   const db = c.env.DB
   const client = await digest(c.req.header('CF-Connecting-IP') ?? 'local')
-  const row = await db
-    .prepare(
-      'INSERT INTO login_limits VALUES(?,1,unixepoch()+300) ON CONFLICT(client) DO UPDATE SET attempts=CASE WHEN expires<=unixepoch() THEN 1 ELSE attempts+1 END,expires=CASE WHEN expires<=unixepoch() THEN unixepoch()+300 ELSE expires END RETURNING attempts',
-    )
-    .bind(client)
-    .first<{ attempts: number }>()
+  const [, result] = await db.batch([
+    db.prepare('DELETE FROM login_limits WHERE expires<=unixepoch()'),
+    db
+      .prepare(
+        'INSERT INTO login_limits VALUES(?,1,unixepoch()+300) ON CONFLICT(client) DO UPDATE SET attempts=CASE WHEN expires<=unixepoch() THEN 1 ELSE attempts+1 END,expires=CASE WHEN expires<=unixepoch() THEN unixepoch()+300 ELSE expires END RETURNING attempts',
+      )
+      .bind(client),
+  ])
+  const row = result.results[0] as { attempts: number } | undefined
   return Boolean(row && row.attempts <= 20)
 }
 type Challenge = { challenge: string; purpose: 'first' | 'add' | 'login'; binding: string }
@@ -124,32 +128,52 @@ async function issue(c: Ctx, challenge: string, purpose: Challenge['purpose'], b
   ])
   setCookie(c, 'ht_ceremony', key, options(c, 300))
 }
-async function session(c: Ctx) {
+async function session(
+  c: Ctx,
+  credential: string | null = null,
+  passwordHash: string | null = null,
+) {
   const secret = crypto.randomUUID() + crypto.randomUUID()
   const db = c.env.DB
-  await db.batch([
+  const sessionId = await digest(secret)
+  const [, created] = await db.batch([
     db
       .prepare('DELETE FROM sessions WHERE expires<=unixepoch() OR digest=?')
       .bind(await digest(getCookie(c, 'ht_owner') ?? '')),
     db
-      .prepare('INSERT INTO sessions VALUES(?,unixepoch()+?)')
-      .bind(await digest(secret), SESSION_TTL),
+      .prepare(
+        `INSERT INTO sessions(digest,expires) SELECT ?1,unixepoch()+?2
+       WHERE (?3 IS NULL OR EXISTS (SELECT 1 FROM passkeys WHERE id=?3))
+       AND (?4 IS NULL OR EXISTS (SELECT 1 FROM owner_auth WHERE password_hash=?4 AND password_enabled=1))`,
+      )
+      .bind(sessionId, SESSION_TTL, credential, passwordHash),
+    db
+      .prepare(
+        'INSERT INTO session_devices(digest,device,credential) SELECT digest,?,? FROM sessions WHERE digest=?',
+      )
+      .bind(deviceLabel(c), credential, sessionId),
   ])
+  if (!created.meta.changes) return c.json({ error: '登录方式已变化，请重新登录' }, 401)
   setCookie(c, 'ht_owner', secret, options(c, SESSION_TTL))
   return c.json({ ok: true })
 }
-async function authState(db: D1Database) {
+async function authState(c: Ctx) {
+  const db = c.env.DB
   const [pkResult, authResult] = await db.batch([
-    db.prepare('SELECT count(*) AS n FROM passkeys'),
+    db
+      .prepare(
+        "SELECT count(*) AS n,count(*) FILTER (WHERE rp_id='' OR rp_id=?) AS usable FROM passkeys",
+      )
+      .bind(new URL(c.req.url).hostname),
     db.prepare('SELECT password_hash, password_enabled FROM owner_auth WHERE id=1'),
   ])
   const passkeyCount = Number((pkResult.results[0] as { n: number } | undefined)?.n ?? 0)
   const auth = authResult.results[0] as
     { password_hash: string; password_enabled: number } | undefined
-  const hasPasskey = passkeyCount > 0
+  const hasPasskey = Number((pkResult.results[0] as { usable: number }).usable) > 0
   const hasPassword = Boolean(auth)
   const passwordEnabled = auth?.password_enabled === 1
-  const initialized = hasPasskey || hasPassword
+  const initialized = passkeyCount > 0 || hasPassword
   const canPasswordLogin = hasPassword && passwordEnabled
   return {
     passkeyCount,
@@ -181,7 +205,7 @@ async function matchesEnvAdminPassword(c: Ctx, inputDigest: string) {
 
 export function authRoutes(app: Hono<Env, {}, '/api'>) {
   app.get('/auth/status', async (c) => {
-    const s = await authState(c.env.DB)
+    const s = await authState(c)
     return c.json({
       initialized: s.initialized,
       hasPasskey: s.hasPasskey,
@@ -193,7 +217,7 @@ export function authRoutes(app: Hono<Env, {}, '/api'>) {
   app.post('/auth/setup', async (c) => {
     if (!(await allowed(c))) return c.json({ error: '操作过于频繁，请五分钟后重试' }, 429)
     const db = c.env.DB
-    const state = await authState(db)
+    const state = await authState(c)
     if (state.initialized) return c.json({ error: '厨房已初始化，请直接登录' }, 409)
     const body = await c.req.json<{ initialPassword?: unknown; newPassword?: unknown }>()
     const initial = typeof body.initialPassword === 'string' ? body.initialPassword : ''
@@ -216,14 +240,42 @@ export function authRoutes(app: Hono<Env, {}, '/api'>) {
       db.prepare('DELETE FROM bootstrap'),
       db.prepare("DELETE FROM ceremonies WHERE purpose='first'"),
     ])
-    return session(c)
+    return session(c, null, passwordHash)
+  })
+  app.post('/auth/recover', async (c) => {
+    if (!(await allowed(c))) return c.json({ error: '操作过于频繁，请稍后重试' }, 429)
+    const { code, newPassword } = await c.req.json<{ code?: string; newPassword?: string }>()
+    if (
+      typeof code !== 'string' ||
+      typeof newPassword !== 'string' ||
+      newPassword.trim().length < 8
+    )
+      return c.json({ error: '请填写恢复码和至少八位的新密码' }, 400)
+    const db = c.env.DB
+    const key = await digest(code.trim())
+    if (!(await db.prepare('SELECT 1 FROM recovery_codes WHERE digest=?').bind(key).first()))
+      return c.json({ error: '恢复码无效或已使用' }, 401)
+    const check = 'EXISTS (SELECT 1 FROM recovery_codes WHERE digest=?)'
+    const [result] = await db.batch([
+      db
+        .prepare(
+          `INSERT INTO owner_auth(id,password_hash,password_enabled,updated) SELECT 1,?,1,unixepoch() WHERE ${check}
+       ON CONFLICT(id) DO UPDATE SET password_hash=excluded.password_hash,password_enabled=1,updated=unixepoch()`,
+        )
+        .bind(await hashPassword(newPassword.trim()), key),
+      db.prepare('DELETE FROM sessions WHERE ' + check).bind(key),
+      db.prepare('DELETE FROM ceremonies WHERE ' + check).bind(key),
+      db.prepare('DELETE FROM recovery_codes WHERE digest=?').bind(key),
+    ])
+    if (!result.meta.changes) return c.json({ error: '恢复码无效或已使用' }, 401)
+    deleteCookie(c, 'ht_owner', { path: '/' })
+    return c.json({ ok: true })
   })
   app.post('/auth/login', async (c) => {
     if (!(await allowed(c))) return c.json({ error: '操作过于频繁，请五分钟后重试' }, 429)
-    const db = c.env.DB
     const body = await c.req.json<{ password?: unknown }>()
     const password = typeof body.password === 'string' ? body.password : ''
-    const state = await authState(db)
+    const state = await authState(c)
     if (!state.initialized) return c.json({ error: '请先初始化厨房' }, 409)
     if (!state.hasPassword || !state.passwordHash) {
       return c.json({ error: '尚未设置登录密码，请使用通行密钥' }, 409)
@@ -234,7 +286,7 @@ export function authRoutes(app: Hono<Env, {}, '/api'>) {
     if (!password || !(await verifyPassword(password, state.passwordHash, c.env.equalBytes))) {
       return c.json({ error: '密码错误' }, 401)
     }
-    return session(c)
+    return session(c, null, state.passwordHash)
   })
   app.post('/auth/options', async (c) => {
     const db = c.env.DB
@@ -245,7 +297,7 @@ export function authRoutes(app: Hono<Env, {}, '/api'>) {
     }>()
     if (!['login', 'first', 'add'].includes(purpose)) return c.json({ error: '请求无效' }, 400)
     if (!(await allowed(c))) return c.json({ error: '操作过于频繁，请五分钟后重试' }, 429)
-    const state = await authState(db)
+    const state = await authState(c)
     if (purpose === 'login') {
       if (!state.hasPasskey) return c.json({ error: '尚未绑定通行密钥' }, 409)
       const params = await generateAuthenticationOptions({ rpID, userVerification: 'required' })
@@ -289,7 +341,10 @@ export function authRoutes(app: Hono<Env, {}, '/api'>) {
         setCookie(c, 'ht_owner', current.cookie, options(c, SESSION_TTL))
       }
     }
-    const keys = await db.prepare('SELECT id FROM passkeys').all<{ id: string }>()
+    const keys = await db
+      .prepare("SELECT id FROM passkeys WHERE rp_id='' OR rp_id=?")
+      .bind(rpID)
+      .all<{ id: string }>()
     const params = await generateRegistrationOptions({
       rpName: 'HomeTable',
       rpID,
@@ -327,8 +382,8 @@ export function authRoutes(app: Hono<Env, {}, '/api'>) {
       const response = await c.req.json<AuthenticationResponseJSON>()
       if (typeof response?.id !== 'string') return reject()
       const record = await db
-        .prepare('SELECT id,public_key,counter FROM passkeys WHERE id=?')
-        .bind(response.id)
+        .prepare("SELECT id,public_key,counter FROM passkeys WHERE id=? AND (rp_id='' OR rp_id=?)")
+        .bind(response.id, origin.hostname)
         .first<{ id: string; public_key: number[]; counter: number }>()
       if (!record) return reject()
       const result = await verifyAuthenticationResponse({
@@ -342,10 +397,13 @@ export function authRoutes(app: Hono<Env, {}, '/api'>) {
       }).catch(() => null)
       if (!result?.verified) return reject()
       const updated = await db
-        .prepare('UPDATE passkeys SET counter=? WHERE id=? AND counter=?')
-        .bind(result.authenticationInfo.newCounter, record.id, record.counter)
+        .prepare(
+          'UPDATE passkeys SET counter=?,rp_id=?,last_used=unixepoch() WHERE id=? AND counter=?',
+        )
+        .bind(result.authenticationInfo.newCounter, origin.hostname, record.id, record.counter)
         .run()
       if (!updated.meta.changes) return reject()
+      return session(c, record.id)
     } else {
       const response = await c.req.json<RegistrationResponseJSON>()
       const result = await verifyRegistrationResponse({
@@ -360,7 +418,7 @@ export function authRoutes(app: Hono<Env, {}, '/api'>) {
       const stmt = first
         ? db
             .prepare(
-              'INSERT OR IGNORE INTO passkeys(id,public_key,counter) SELECT ?1,?2,?3 WHERE NOT EXISTS(SELECT 1 FROM passkeys) AND NOT EXISTS(SELECT 1 FROM owner_auth) AND (?5=1 OR EXISTS(SELECT 1 FROM bootstrap WHERE digest=?4 AND expires>unixepoch()))',
+              'INSERT OR IGNORE INTO passkeys(id,public_key,counter,rp_id) SELECT ?1,?2,?3,?6 WHERE NOT EXISTS(SELECT 1 FROM passkeys) AND NOT EXISTS(SELECT 1 FROM owner_auth) AND (?5=1 OR EXISTS(SELECT 1 FROM bootstrap WHERE digest=?4 AND expires>unixepoch()))',
             )
             .bind(
               credential.id,
@@ -368,20 +426,28 @@ export function authRoutes(app: Hono<Env, {}, '/api'>) {
               credential.counter,
               row.binding,
               (await matchesEnvAdminPassword(c, row.binding)) ? 1 : 0,
+              origin.hostname,
             )
         : db
             .prepare(
-              'INSERT OR IGNORE INTO passkeys(id,public_key,counter) SELECT ?1,?2,?3 WHERE EXISTS(SELECT 1 FROM sessions WHERE digest=?4 AND expires>unixepoch()+604500)',
+              'INSERT OR IGNORE INTO passkeys(id,public_key,counter,rp_id) SELECT ?1,?2,?3,?5 WHERE EXISTS(SELECT 1 FROM sessions WHERE digest=?4 AND expires>unixepoch()+604500)',
             )
-            .bind(credential.id, credential.publicKey, credential.counter, row.binding)
+            .bind(
+              credential.id,
+              credential.publicKey,
+              credential.counter,
+              row.binding,
+              origin.hostname,
+            )
       const created = await stmt.run()
       if (!created.meta.changes) return reject()
+      return session(c, credential.id)
     }
-    return session(c)
   })
 }
 
 export function ownerAuthRoutes(app: Hono<Env, {}, '/api'>) {
+  devices(app, digest)
   app.post('/owner/password', async (c) => {
     const db = c.env.DB
     const body = await c.req.json<{ currentPassword?: unknown; newPassword?: unknown }>()
@@ -389,7 +455,7 @@ export function ownerAuthRoutes(app: Hono<Env, {}, '/api'>) {
     if (nextPassword.length < 8) {
       return c.json({ error: '新密码至少需要 8 位字符' }, 400)
     }
-    const state = await authState(db)
+    const state = await authState(c)
     const current = await freshSession(c)
     if (!current) return c.json({ error: '请先登录厨房' }, 401)
     if (state.hasPassword && state.passwordHash) {
@@ -398,19 +464,37 @@ export function ownerAuthRoutes(app: Hono<Env, {}, '/api'>) {
         body.currentPassword.length > 0 &&
         (await verifyPassword(body.currentPassword, state.passwordHash, c.env.equalBytes))
       if (!current.fresh && !passwordOk) {
-        return c.json({ error: '当前密码错误，或请退出并在五分钟内重新登录后修改' }, 401)
+        return c.json({ error: '当前密码错误，或请退出并在五分钟内重新登录后修改' }, 403)
       }
     } else if (!current.fresh) {
-      return c.json({ error: '请退出并重新登录，五分钟内设置厨房密码' }, 401)
+      return c.json({ error: '请退出并重新登录，五分钟内设置厨房密码' }, 403)
     }
     const passwordHash = await hashPassword(nextPassword)
-    await db
-      .prepare(
-        'INSERT INTO owner_auth(id,password_hash,password_enabled,updated) VALUES(1,?,1,unixepoch()) ON CONFLICT(id) DO UPDATE SET password_hash=excluded.password_hash,password_enabled=1,updated=unixepoch()',
-      )
-      .bind(passwordHash)
-      .run()
-    return c.json({ ok: true, hasPassword: true, passwordEnabled: true })
+    const [changed] = await db.batch([
+      db
+        .prepare(
+          `INSERT INTO owner_auth(id,password_hash,password_enabled,updated)
+        SELECT 1,?,1,unixepoch() WHERE EXISTS(SELECT 1 FROM sessions WHERE digest=? AND expires>unixepoch())
+        ON CONFLICT(id) DO UPDATE SET password_hash=excluded.password_hash,updated=unixepoch()`,
+        )
+        .bind(passwordHash, current.sessionDigest),
+      db
+        .prepare(
+          'DELETE FROM sessions WHERE digest<>? AND EXISTS(SELECT 1 FROM owner_auth WHERE password_hash=?)',
+        )
+        .bind(current.sessionDigest, passwordHash),
+      db
+        .prepare(
+          'DELETE FROM ceremonies WHERE EXISTS(SELECT 1 FROM owner_auth WHERE password_hash=?)',
+        )
+        .bind(passwordHash),
+    ])
+    if (!changed.meta.changes) return c.json({ error: '请重新登录' }, 401)
+    return c.json({
+      ok: true,
+      hasPassword: true,
+      passwordEnabled: !state.hasPassword || state.passwordEnabled,
+    })
   })
   app.post('/owner/password-policy', async (c) => {
     const db = c.env.DB
@@ -418,18 +502,20 @@ export function ownerAuthRoutes(app: Hono<Env, {}, '/api'>) {
     if (typeof body.passwordEnabled !== 'boolean') {
       return c.json({ error: '请求无效' }, 400)
     }
-    const state = await authState(db)
+    const state = await authState(c)
     if (!state.hasPassword) {
       return c.json({ error: '尚未设置厨房登录密码' }, 409)
     }
+    if (!(await freshSession(c))?.fresh) return c.json({ error: '请重新登录后在五分钟内操作' }, 403)
     if (!body.passwordEnabled) {
       const updated = await db
         .prepare(
-          'UPDATE owner_auth SET password_enabled=0,updated=unixepoch() WHERE id=1 AND EXISTS(SELECT 1 FROM passkeys)',
+          'UPDATE owner_auth SET password_enabled=0,updated=unixepoch() WHERE id=1 AND EXISTS(SELECT 1 FROM passkeys WHERE rp_id=?)',
         )
+        .bind(new URL(c.req.url).hostname)
         .run()
       if (!updated.meta.changes) {
-        return c.json({ error: '请先绑定至少一个通行密钥，再关闭密码登录' }, 409)
+        return c.json({ error: '请先在当前域名绑定通行密钥，或用已有密钥登录一次' }, 409)
       }
     } else {
       await db

@@ -1474,3 +1474,72 @@ body:has(.finder[open]) {
     padding: 18px 0;
   }
 }
+
+/* Keep the icon treatment but give finger-operated controls room. */
+.journal .pager button,
+.journal .scale-row button,
+.journal .quantity button,
+.journal .photo-tools button,
+.guest-app .guest-menu-heading p button {
+  width: 44px;
+  height: 44px;
+}
+.journal .photo-tools {
+  padding-inline: 0;
+}
+.journal .recipe-card .favorite::before {
+  content: '';
+  position: absolute;
+  inset: -6px;
+}
+.journal .crop-hint button,
+.journal .scale-row input[type='range'],
+.menu-filters button {
+  min-height: 44px;
+}
+.journal .feast-cover-field .btn {
+  position: relative;
+  overflow: hidden;
+}
+.journal .feast-cover-field .btn:focus-within {
+  outline: 2px solid var(--olive);
+  outline-offset: 2px;
+}
+.journal .feast-cover-field input[type='file'] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.security-tools {
+  min-width: 0;
+  margin-block: 20px;
+  overflow-wrap: anywhere;
+}
+.security-tools summary {
+  cursor: pointer;
+  min-height: 44px;
+  padding-block: 8px;
+  color: var(--olive);
+  font-size: 16px;
+}
+.security-tools .security-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding-block: 12px;
+  border-top: 1px solid var(--line);
+}
+.security-row > :is(span, input) {
+  min-width: 0;
+  flex: 1 1 160px;
+}
+.security-tools .muted {
+  margin-block: 10px;
+}
+.modal .modal-actions {
+  flex-wrap: wrap;
+}

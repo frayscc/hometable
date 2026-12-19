@@ -48,5 +48,7 @@ public/fonts/jiangang/
 
 !.env.docker.example
 /data/
+/data-restore/
+/data-before-*/
 /kitchen-*.tar.gz
 /hometable.tar

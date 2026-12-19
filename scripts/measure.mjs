@@ -25,7 +25,7 @@ for (let i = 0; i < 6; i++) {
     const hd = render(image, 1600, 'image/jpeg', 0.84)
     image.src = 'data:image/jpeg;base64,' + hd
     await image.decode()
-    return [hd, render(image, 320, 'image/webp', 0.8), render(image, 800, 'image/webp', 0.8)]
+    return [hd, render(image, 480, 'image/webp', 0.8), render(image, 800, 'image/webp', 0.8)]
   }, raw)
   const [cover, thumb, standard] = pair.map((data, j) => {
     const url = '/api/media/' + String(i * 3 + j).padStart(64, '0') + (j ? '.webp' : '.jpeg')

@@ -1,11 +1,13 @@
+import { validLinks } from '../src/data/restoreValidation'
 import { drizzle } from 'drizzle-orm/d1'
 import { sqliteTable, integer, text } from 'drizzle-orm/sqlite-core'
 import { desc, sql, eq, and } from 'drizzle-orm'
-import { z } from 'zod'
+import type { z } from 'zod'
 import type { Feast, Order, Recipe, Store } from '../src/types'
 
 export type Bindings = {
   equalBytes?: (a: Uint8Array, b: Uint8Array) => boolean
+  storageStatus?: () => Promise<{ freeBytes: number; photoBytes: number }>
   DB: D1Database
   PHOTOS: R2Bucket
   ADMIN_PASSWORD?: string
@@ -17,6 +19,7 @@ const kitchen = sqliteTable('kitchen', {
   id: integer().primaryKey(),
   revision: integer().notNull(),
   profile: text({ mode: 'json' }).$type<Profile>().notNull(),
+  orderRevision: integer('order_revision').notNull(),
   mediaEpoch: integer('media_epoch').notNull(),
   mediaSecret: text('media_secret').notNull(),
 })
@@ -36,101 +39,8 @@ const orders = sqliteTable('orders', {
   updated: text().notNull(),
   data: text({ mode: 'json' }).$type<Order>().notNull(),
 })
-const id = z.string().regex(/^[A-Za-z0-9_-]{1,80}$/)
-const label = z.string().trim().min(1).max(100)
-const list = z
-  .array(id)
-  .max(1000)
-  .refine((a) => new Set(a).size === a.length)
-const image = z
-  .string()
-  .regex(/^(?:\/api\/media\/[a-f0-9]{64}\.(?:jpeg|webp|png)|\/demo\/[0-9]+\.jpg)$/)
-const date = z.iso.datetime({ offset: true })
-const versions = z
-  .object({
-    thumb: image,
-    standard: image,
-    width: z.int().positive().max(1600),
-    plate: z.boolean(),
-  })
-  .optional()
-const photo = z.object({
-  versions,
-  id,
-  url: image,
-  source: image.optional(),
-  position: z.string().max(40).optional(),
-  framing: z
-    .object({
-      x: z.number().min(0).max(1),
-      y: z.number().min(0).max(1),
-      zoom: z.number().positive().max(4),
-    })
-    .optional(),
-})
-const memo = z.string().max(80000)
-const recipe = z.object({
-  id,
-  name: label,
-  intro: memo,
-  category: z.string().max(100),
-  tags: z.array(label),
-  photos: z.array(photo).max(60),
-  ingredients: memo,
-  method: memo,
-  notes: memo,
-  time: z.string().max(50),
-  difficulty: z.string().max(50),
-  published: z.boolean().optional(),
-  favorite: z.boolean(),
-  createdAt: date,
-})
-const feast = z.object({
-  id,
-  name: label,
-  welcome: memo,
-  date: z.union([date, z.literal('')]),
-  deadline: date,
-  versions,
-  cover: z.union([image, z.literal('')]),
-  recipeIds: list,
-  max: z.int().min(0).max(1000),
-  allowEdit: z.boolean(),
-  token: z.uuid(),
-  status: z.enum(['open', 'closed', 'ended']),
-  finalMenu: z.record(id, z.int().positive().max(10000)),
-})
-export const selection = z.object({
-  nickname: z.string().trim().min(1).max(20),
-  recipeIds: list.refine((a) => a.length > 0),
-  note: z.string().max(5000),
-})
-const order = selection.extend({ id, visitorId: id, feastId: id, updatedAt: date })
-export const payload = z.object({
-  revision: z.int().nonnegative(),
-  kitchenName: z.string().trim().min(1).max(30).optional(),
-  avatar: image.optional(),
-  host: z.string().trim().min(1).max(20),
-  categories: z.array(label),
-  tags: z.array(label),
-  recipes: z.array(recipe),
-  feasts: z.array(feast),
-  restoreOrders: z.array(order).optional(),
-  overwrite: z.boolean().optional(),
-})
-export const favoritePatch = z.object({
-  revision: z.int().nonnegative(),
-  favorite: z.boolean(),
-})
-export const feastPatch = z.object({
-  revision: z.int().nonnegative(),
-  patch: z.object({
-    finalMenu: z.record(id, z.int().positive().max(10000)).optional(),
-    status: z.enum(['open', 'closed', 'ended']).optional(),
-    deadline: date.optional(),
-    token: z.uuid().optional(),
-  }),
-})
+import { payload, changes, favoritePatch, feastPatch, selection } from '../src/data/schema'
+export { payload, changes, favoritePatch, feastPatch, selection }
 
 export async function snapshot(binding: D1Database) {
   const db = drizzle(binding)
@@ -150,6 +60,7 @@ export async function snapshot(binding: D1Database) {
     ...head.profile,
     version: 1,
     revision: head.revision,
+    orderRevision: head.orderRevision,
     recipes: dishes.map((r) => r.data),
     feasts: events.map((f) => f.data),
     orders: history.map((o) => o.data),
@@ -157,12 +68,122 @@ export async function snapshot(binding: D1Database) {
   }
 }
 
-export async function save(binding: D1Database, input: z.infer<typeof payload>) {
+const restorePoint = sqliteTable('restore_point', {
+  kind: text().notNull(),
+  data: text().notNull(),
+})
+
+export async function previousKitchen(binding: D1Database): Promise<Store | null> {
+  const { results } = await binding
+    .prepare('SELECT kind,data FROM restore_point ORDER BY seq')
+    .all<{ kind: string; data: string }>()
+  const profile = results.find((x) => x.kind === 'profile')
+  if (!profile) return null
+  const rows = (kind: string) =>
+    results.filter((x) => x.kind === kind).map((x) => JSON.parse(x.data))
+  return {
+    ...JSON.parse(profile.data),
+    version: 1,
+    recipes: rows('recipe'),
+    feasts: rows('feast'),
+    orders: rows('order'),
+    guests: {},
+  }
+}
+
+// Read only touched entities on the ordinary save path. Deletions also need
+// the complete set of feasts to prune their menu references.
+export async function patchKitchen(binding: D1Database, delta: z.infer<typeof changes>) {
+  const { revision, profile, recipes: modified, feasts: events, deleted } = delta
+  if (deleted.length) {
+    const current = await snapshot(binding)
+    const removed = new Set(deleted)
+    const merge = <T extends { id: string }>(rows: T[], updates: T[]) => {
+      const ids = new Set(updates.map((r) => r.id))
+      return [...updates, ...rows.filter((r) => !ids.has(r.id))]
+    }
+    if (modified.some((r) => removed.has(r.id))) return false
+    return save(
+      binding,
+      {
+        ...current,
+        ...profile,
+        avatar: profile ? profile.avatar : current.avatar,
+        kitchenName: profile ? profile.kitchenName : current.kitchenName,
+        revision,
+        recipes: merge(
+          current.recipes.filter((r) => !removed.has(r.id)),
+          modified,
+        ),
+        feasts: merge(current.feasts, events),
+      },
+      current,
+    )
+  }
+  const db = drizzle(binding)
+  const recipeKeys = JSON.stringify(modified.map((r) => r.id))
+  const feastKeys = JSON.stringify(events.map((f) => f.id))
+  const [[head], oldRecipes, oldFeasts] = await db.batch([
+    db.select().from(kitchen),
+    db
+      .select({ data: recipes.data })
+      .from(recipes)
+      .where(sql`id IN (SELECT value FROM json_each(${recipeKeys}))`),
+    db
+      .select({ data: feasts.data })
+      .from(feasts)
+      .where(sql`id IN (SELECT value FROM json_each(${feastKeys}))`),
+  ])
+  if (!head || head.revision !== revision) return false
+  const refs = new Set(events.flatMap((f) => [...f.recipeIds, ...Object.keys(f.finalMenu)]))
+  const known = new Set(modified.map((r) => r.id))
+  if (refs.size) {
+    const rows = await binding
+      .prepare('SELECT id FROM recipes WHERE id IN (SELECT value FROM json_each(?))')
+      .bind(JSON.stringify([...refs]))
+      .all<{ id: string }>()
+    for (const row of rows.results) known.add(row.id)
+    if ([...refs].some((key) => !known.has(key))) return false
+  }
+  return save(
+    binding,
+    { ...(profile ?? head.profile), revision, recipes: modified, feasts: events },
+    {
+      ...head.profile,
+      revision,
+      orderRevision: head.orderRevision,
+      recipes: oldRecipes.map((r) => r.data),
+      feasts: oldFeasts.map((f) => f.data),
+    },
+    known,
+  )
+}
+
+type Current = Profile & {
+  revision: number
+  orderRevision: number
+  recipes: Recipe[]
+  feasts: Feast[]
+}
+export async function save(
+  binding: D1Database,
+  input: z.infer<typeof payload>,
+  current: Current | undefined = undefined,
+  known?: Set<string>,
+) {
   const { host, categories, tags, revision, restoreOrders, overwrite } = input
-  const current = await snapshot(binding)
-  if (current.revision !== revision) return false
-  const isEmptyKitchen = current.recipes.length === 0 && current.feasts.length === 0
-  if (restoreOrders && !(current.revision === 0 || isEmptyKitchen || overwrite === true)) {
+  current ??= await snapshot(binding)
+  if (
+    current.revision !== revision ||
+    (overwrite && (!restoreOrders || input.orderRevision !== current.orderRevision))
+  )
+    return false
+  if (restoreOrders && !validLinks({ ...input, orders: restoreOrders })) return false
+  if (
+    restoreOrders &&
+    !overwrite &&
+    (current.revision !== 0 || current.recipes.length || current.feasts.length)
+  ) {
     return false
   }
   const db = drizzle(binding)
@@ -175,8 +196,7 @@ export async function save(binding: D1Database, input: z.infer<typeof payload>) 
     (!overwrite && current.feasts.some((f) => !input.feasts.some((n) => n.id === f.id)))
   )
     return false
-  let publicMediaChanged =
-    Boolean(overwrite) || (input.avatar ?? '') !== (current.avatar ?? '')
+  let publicMediaChanged = Boolean(overwrite) || (input.avatar ?? '') !== (current.avatar ?? '')
   if (!publicMediaChanged) {
     for (const [id, r] of next) {
       const prev = old.get(id)
@@ -202,13 +222,18 @@ export async function save(binding: D1Database, input: z.infer<typeof payload>) 
     }
   }
   // Deliberately violate the revision CHECK on a stale write so D1 rolls back the entire batch.
+  const condition = overwrite
+    ? sql`revision=${revision} AND order_revision=${input.orderRevision}`
+    : sql`revision=${revision}`
   const guard = db.update(kitchen).set({
     profile: { kitchenName: input.kitchenName, host, avatar: input.avatar, categories, tags },
-    revision: sql`CASE WHEN revision=${revision} THEN revision+1 ELSE -1 END`,
+    revision: sql`CASE WHEN ${condition} THEN revision+1 ELSE -1 END`,
     ...(publicMediaChanged ? { mediaEpoch: sql`media_epoch + 1` } : {}),
   })
   const writes = []
   if (overwrite) {
+    // Capture the old profile before the guard updates it. All statements,
+    // including replacing the previous snapshot, roll back on conflict.
     writes.push(db.delete(orders), db.delete(feasts), db.delete(recipes))
   } else {
     for (const id of old.keys())
@@ -228,8 +253,9 @@ export async function save(binding: D1Database, input: z.infer<typeof payload>) 
   const feastIds = new Set(input.feasts.map((f) => f.id))
   for (const data of [...input.feasts].reverse()) {
     const { id, token } = data
-    data.recipeIds = data.recipeIds.filter((key) => next.has(key))
-    for (const key of Object.keys(data.finalMenu)) if (!next.has(key)) delete data.finalMenu[key]
+    data.recipeIds = data.recipeIds.filter((key) => (known ?? next).has(key))
+    for (const key of Object.keys(data.finalMenu))
+      if (!(known ?? next).has(key)) delete data.finalMenu[key]
     if (!overwrite && JSON.stringify(data) === JSON.stringify(previous.get(id))) continue
     writes.push(
       overwrite
@@ -241,7 +267,10 @@ export async function save(binding: D1Database, input: z.infer<typeof payload>) 
     )
   }
   for (const data of restoreOrders ?? []) {
-    if (!feastIds.has(data.feastId)) continue
+    if (!feastIds.has(data.feastId)) return false
+    data.recipeNames ??= Object.fromEntries(
+      data.recipeIds.filter((id) => next.has(id)).map((id) => [id, next.get(id)!.name]),
+    )
     writes.push(
       db.insert(orders).values({
         id: data.id,
@@ -253,7 +282,23 @@ export async function save(binding: D1Database, input: z.infer<typeof payload>) 
     )
   }
   try {
-    await db.batch([guard, ...writes])
+    if (overwrite) {
+      await db.batch([
+        db.delete(restorePoint),
+        db.insert(restorePoint).select(sql`SELECT 'profile',profile FROM kitchen WHERE id=1`),
+        db
+          .insert(restorePoint)
+          .select(
+            sql`SELECT 'recipe',data FROM recipes ORDER BY json_extract(data,'$.createdAt') DESC`,
+          ),
+        db
+          .insert(restorePoint)
+          .select(sql`SELECT 'feast',json_set(data,'$.token','') FROM feasts ORDER BY rowid DESC`),
+        db.insert(restorePoint).select(sql`SELECT 'order',data FROM orders ORDER BY updated DESC`),
+        guard,
+        ...writes,
+      ])
+    } else await db.batch([guard, ...writes])
   } catch (e) {
     if (String(e).includes('revision_conflict')) return false
     throw e
@@ -278,7 +323,10 @@ export async function patchRecipeFavorite(
     revision: sql`CASE WHEN revision=${input.revision} AND EXISTS(SELECT 1 FROM recipes WHERE id=${recipeId}) THEN revision+1 ELSE -1 END`,
   })
   try {
-    await db.batch([guard, db.update(recipes).set({ data: updated }).where(eq(recipes.id, recipeId))])
+    await db.batch([
+      guard,
+      db.update(recipes).set({ data: updated }).where(eq(recipes.id, recipeId)),
+    ])
   } catch (e) {
     if (String(e).includes('revision_conflict')) {
       const [[afterHead], [afterRow]] = await db.batch([
@@ -306,6 +354,14 @@ export async function patchFeast(
   if (head.revision !== input.revision) return { status: 409 as const }
   if (!row) return { status: 404 as const }
   const p = input.patch
+  if (p.finalMenu) {
+    const ids = Object.keys(p.finalMenu)
+    const count = await binding
+      .prepare('SELECT count(*) AS n FROM recipes WHERE id IN (SELECT value FROM json_each(?))')
+      .bind(JSON.stringify(ids))
+      .first<number>('n')
+    if (count !== ids.length) return { status: 409 as const }
+  }
   const updated: Feast = {
     ...row.data,
     ...(p.finalMenu !== undefined ? { finalMenu: p.finalMenu } : {}),
@@ -319,10 +375,7 @@ export async function patchFeast(
   try {
     await db.batch([
       guard,
-      db
-        .update(feasts)
-        .set({ token: updated.token, data: updated })
-        .where(eq(feasts.id, feastId)),
+      db.update(feasts).set({ token: updated.token, data: updated }).where(eq(feasts.id, feastId)),
     ])
   } catch (e) {
     if (String(e).includes('revision_conflict')) {
@@ -371,29 +424,49 @@ export async function submit(
   visitor: string,
   input: z.infer<typeof selection>,
 ) {
-  const { feast: f, items, mine } = await invitation(binding, token, visitor)
+  const { head, feast: f, items, mine } = await invitation(binding, token, visitor)
   if (
     !active(f) ||
     (!f.allowEdit && mine) ||
-    (f.max && input.recipeIds.length > f.max) ||
-    input.recipeIds.some((id) => !items.some((r) => r.id === id))
+    (input.expectedUpdatedAt !== undefined && input.expectedUpdatedAt !== (mine?.updatedAt ?? null))
   )
     return false
+  const names = new Map(items.map((r) => [r.id, r.name]))
+  if ('rename' in input && !mine) return false
+  if (
+    !('rename' in input) &&
+    ((f.max && input.recipeIds.length > f.max) || input.recipeIds.some((id) => !names.has(id)))
+  )
+    return false
+  // Keep the receipt immutable when editing only a nickname.
+  const { recipeIds, recipeNames, note } =
+    'rename' in input
+      ? mine!
+      : {
+          ...input,
+          recipeNames: Object.fromEntries(input.recipeIds.map((id) => [id, names.get(id)!])),
+        }
   const data: Order = {
-    ...input,
+    nickname: input.nickname,
+    recipeIds,
+    recipeNames,
+    note,
     id: mine?.id ?? crypto.randomUUID(),
     feastId: f.id,
     visitorId: visitor,
-    updatedAt: new Date().toISOString(),
+    updatedAt: new Date(
+      Math.max(Date.now(), mine ? Date.parse(mine.updatedAt) + 1 : 0),
+    ).toISOString(),
   }
-  // Check deadline, status, and token atomically in the same SQL statement as the write.
+  // The kitchen revision protects menu membership, names, limits and edit policy.
+  // Recheck the clock even if no owner has changed the invitation.
   const action = mine
     ? 'UPDATE orders SET data=?1, updated=?2 WHERE id=?3 AND updated=?4 AND'
     : 'INSERT OR IGNORE INTO orders(data,updated,id,visitor,feast_id) SELECT ?1,?2,?3,?4,?5 WHERE'
   const result = await binding
     .prepare(
       action +
-        " EXISTS (SELECT 1 FROM feasts WHERE feasts.id=?5 AND token=?6 AND json_extract(feasts.data,'$.status')='open' AND julianday('now')<julianday(json_extract(feasts.data,'$.deadline')))",
+        " EXISTS (SELECT 1 FROM feasts JOIN kitchen ON kitchen.id=1 WHERE feasts.id=?5 AND token=?6 AND kitchen.revision=?7 AND json_extract(feasts.data,'$.status')='open' AND julianday('now')<julianday(json_extract(feasts.data,'$.deadline'))) RETURNING id",
     )
     .bind(
       JSON.stringify(data),
@@ -402,7 +475,8 @@ export async function submit(
       mine?.updatedAt ?? visitor,
       f.id,
       token,
+      head.revision,
     )
-    .run()
-  return result.meta.changes === 1
+    .first()
+  return result ? data : false
 }

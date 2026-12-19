@@ -1,3 +1,4 @@
+import { feastPhoto } from '../data/feastPhoto'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
@@ -103,7 +104,7 @@ export default function Home() {
           </div>
           {feast ? (
             <Link to={`/feasts/${feast.id}`} className="feast-preview">
-              <FoodImage versions={feast.versions} src={feast.cover} alt={feast.name} />
+              <FoodImage {...feastPhoto(feast, recipes)} alt={feast.name} />
               <div>
                 <span className="status">开放点菜中</span>
                 <h3>{feast.name}</h3>
@@ -138,7 +139,14 @@ export default function Home() {
                 <div>
                   <strong>{o.nickname}</strong>
                   <p>
-                    {o.recipeIds.map((id) => recipes.find((r) => r.id === id)?.name).join('、')}
+                    {o.recipeIds
+                      .map(
+                        (id) =>
+                          o.recipeNames?.[id] ??
+                          recipes.find((r) => r.id === id)?.name ??
+                          '已移除的菜谱',
+                      )
+                      .join('、')}
                   </p>
                 </div>
                 <Clock3 size={15} />

@@ -1,10 +1,33 @@
+import { SecurityTools } from './SecurityTools'
+import { clearEditorDrafts } from '../data/editorDrafts'
 import { passkey, describeAuthError, fetchAuthStatus } from '../data/passkeys'
 import { useCallback, useEffect, useState } from 'react'
 import { backup, connected, request, type AuthStatus } from '../data/api'
-import { repository, restoreKitchen, useStore } from '../data/repository'
+import { repository, restoreKitchen, useStore, hasKitchenData } from '../data/repository'
 import type { Store } from '../types'
 import { Modal } from './ui'
 import { useToast } from './toast-context'
+
+type StorageStatus = { point: number | null; photoBytes?: number; freeBytes?: number }
+function space(bytes: number) {
+  return bytes < 1024 ** 3
+    ? Math.ceil(bytes / 1024 ** 2) + ' MB'
+    : (bytes / 1024 ** 3).toFixed(1) + ' GB'
+}
+function counts(data: Store) {
+  return [
+    data.recipes.length + ' 道菜',
+    data.feasts.length + ' 场家宴',
+    data.orders.length + ' 笔点单',
+    data.recipes.reduce((n, r) => n + r.photos.length, 0) + ' 张菜品照片',
+  ].join(' · ')
+}
+
+async function logout() {
+  await request('logout', 'POST')
+  await clearEditorDrafts()
+  location.replace('/settings')
+}
 
 export function KitchenData() {
   const store = useStore()
@@ -12,7 +35,21 @@ export function KitchenData() {
   const [authStatus, setAuthStatus] = useState<AuthStatus>()
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
-  const [pendingRestore, setPendingRestore] = useState<Store>()
+  const [pendingRestore, setPendingRestore] = useState<{ data: Store; reviewed: Store }>()
+  const [storage, setStorage] = useState<StorageStatus>()
+  const [version, setVersion] = useState(0)
+  useEffect(() => {
+    if (!connected) return
+    let live = true
+    request<StorageStatus>('owner/storage')
+      .then((s) => {
+        if (live) setStorage(s)
+      })
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [version])
   const toast = useToast()
   const isWorkersDev =
     typeof window !== 'undefined' && window.location.hostname.endsWith('.workers.dev')
@@ -46,8 +83,10 @@ export function KitchenData() {
       setBusy(false)
     }
   }
-  async function runRestore(data: Store, overwrite: boolean) {
-    const { skippedDemo } = await restoreKitchen(data, overwrite)
+  async function runRestore(data: Store, overwrite: boolean, reviewed = store) {
+    const { skippedDemo } = await restoreKitchen(data, overwrite, reviewed)
+    await clearEditorDrafts()
+    setVersion((n) => n + 1)
     toast(skippedDemo ? `备份已导入，已跳过 ${skippedDemo} 张不可用的示例照片` : '备份已导入')
   }
   return (
@@ -84,9 +123,12 @@ export function KitchenData() {
           >
             {authStatus?.hasPasskey ? '添加备用通行密钥' : '绑定通行密钥'}
           </button>
+          <SecurityTools logout={logout} status={authStatus} refreshAuth={refreshAuth} />
           <hr />
           <h2>登录密码</h2>
-          <p className="muted">设置或修改厨房登录密码；绑定通行密钥后可随时关闭密码登录。</p>
+          <p className="muted">
+            改密后其他设备需重新登录。绑定当前域名的通行密钥后，可关闭密码登录。
+          </p>
           <form
             className="auth-form"
             onSubmit={(e) => {
@@ -189,7 +231,21 @@ export function KitchenData() {
           ? '备份包含菜谱、照片和点单，请妥善保管。导入备份时邀请链接将重新生成。'
           : '导出后可在新版厨房中导入，原有记录会保留。'}
       </p>
+      {storage?.photoBytes !== undefined && storage.freeBytes !== undefined && (
+        <p className="muted">
+          照片占用 {space(storage.photoBytes)} · 磁盘可用 {space(storage.freeBytes)}
+        </p>
+      )}
       <div className="data-actions">
+        {!!storage?.point && (
+          <button
+            className="btn"
+            disabled={busy}
+            onClick={() => perform(() => backup(store, true))}
+          >
+            下载上次覆盖前的备份
+          </button>
+        )}
         <button className="btn" disabled={busy} onClick={() => perform(() => backup(store))}>
           导出备份
         </button>
@@ -225,16 +281,10 @@ export function KitchenData() {
                   e.currentTarget.value = ''
                   if (!file) return
                   void perform(async () => {
-                    const data = JSON.parse(await file.text()) as Store
-                    if (
-                      !data ||
-                      data.version !== 1 ||
-                      !Array.isArray(data.recipes) ||
-                      !Array.isArray(data.feasts)
-                    )
-                      throw new Error('请选择有效的 HomeTable 备份文件。')
-                    if (store.recipes.length > 0 || store.feasts.length > 0) {
-                      setPendingRestore(data)
+                    const { validateBackup } = await import('../data/validateBackup')
+                    const data = await validateBackup(JSON.parse(await file.text()))
+                    if (hasKitchenData()) {
+                      setPendingRestore({ data, reviewed: store })
                       return
                     }
                     await runRestore(data, false)
@@ -257,6 +307,7 @@ export function KitchenData() {
                     )
                   ) {
                     const result = await scan(true)
+                    setVersion((n) => n + 1)
                     toast('已清理 ' + result.count + ' 张照片')
                   }
                 })
@@ -264,16 +315,7 @@ export function KitchenData() {
             >
               检查闲置照片
             </button>
-            <button
-              className="btn"
-              disabled={busy}
-              onClick={() =>
-                perform(async () => {
-                  await request('logout', 'POST')
-                  location.replace('/settings')
-                })
-              }
-            >
+            <button className="btn" disabled={busy} onClick={() => perform(logout)}>
               退出登录
             </button>
           </>
@@ -282,7 +324,17 @@ export function KitchenData() {
       {busy && <p role="status">正在处理，请稍候…</p>}
       {pendingRestore && (
         <Modal title="覆盖当前厨房数据？" onClose={() => setPendingRestore(undefined)}>
-          <p>当前厨房已有菜谱或家宴，是否覆盖？覆盖后原有数据将被替换</p>
+          <p>
+            {pendingRestore.reviewed.kitchenName || pendingRestore.reviewed.host} ·{' '}
+            {counts(pendingRestore.reviewed)}
+          </p>
+          <p>
+            将换成 {pendingRestore.data.kitchenName || pendingRestore.data.host} ·{' '}
+            {counts(pendingRestore.data)}
+          </p>
+          <p className="muted">
+            原邀请链接会失效，本机草稿会清空。系统只保留最近一次覆盖前的备份。
+          </p>
           <div className="modal-actions">
             <button className="btn" disabled={busy} onClick={() => setPendingRestore(undefined)}>
               取消
@@ -293,7 +345,7 @@ export function KitchenData() {
               onClick={() => {
                 const target = pendingRestore
                 setPendingRestore(undefined)
-                void perform(() => runRestore(target, true))
+                void perform(() => runRestore(target.data, true, target.reviewed))
               }}
             >
               确认覆盖

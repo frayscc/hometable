@@ -15,14 +15,14 @@ sudo chown 1000:1000 ./data
 sudo chmod 700 ./data
 ```
 
-将 APP_ORIGIN 改为正式 HTTPS 地址，新厨房的 ADMIN_PASSWORD 填入至少 24 位随机字母数字。文件内含密码，请限制读取权限，不要提交到 Git。
+在管理面板的环境变量中填写 `APP_ORIGIN` 和 `ADMIN_PASSWORD`，也可在同目录新建 `.env` 并设为仅自己可读。前者形如 `https://kitchen.example.com`，后者请用密码管理器生成至少 24 位随机字母数字。若只使用一个 YAML 文件，直接用实际值替换两个字段的完整表达式。不要将填有密码的文件提交到 Git。
 
 ```sh
 docker compose -f compose.hub.yml up -d --pull always
 docker compose -f compose.hub.yml ps
 ```
 
-在 Nginx Proxy Manager 添加 Proxy Host，域名填正式域名，Scheme 选 `http`，Forward Hostname / IP 填 `hometable`，Forward Port 填 `8787`。申请或选择 SSL 证书，启用 Force SSL，关闭缓存。确保代理传递原始 Host、HTTPS 协议和真实来源 IP，上传限制至少 8 MB。按第 3 节认领厨房，清空 ADMIN_PASSWORD 后重新运行 up 命令。备份与更新按第 4 节操作，将命令里的 `--env-file .env.docker` 换成 `-f compose.hub.yml`。
+在 Nginx Proxy Manager 添加 Proxy Host，域名填正式域名，Scheme 选 `http`，Forward Hostname / IP 填 `hometable`，Forward Port 填 `8787`。申请或选择 SSL 证书，启用 Force SSL，关闭缓存。确保代理传递原始 Host、HTTPS 协议和真实来源 IP，上传限制至少 8 MB。按第 3 节认领厨房，清空 ADMIN_PASSWORD 后重新运行 up 命令。[第 4 节](#backup)使用此模板演示备份与更新。
 
 ## 1. 使用宿主机目录和环境文件部署
 
@@ -114,23 +114,58 @@ kitchen.example.com {
 
 1. 访问正式 HTTPS 地址的 `/settings`，用初始化密码认领并设置独立登录密码。认领后初始化密码自动失效。清空配置中的 ADMIN_PASSWORD，重新执行 up 命令重建容器，确认仍可登录。
 2. 新厨房可直接设置资料。迁移时先暂停旧站写入，在 Cloudflare 旧站「厨房设置 → 导出备份」，加密保存 JSON。若沿用域名，先导出，再切换 DNS 或自定义域名路由，确保 HTTPS 可用。保留旧 Worker、D1、R2 和回退配置。
-3. 在新站认领后、首次保存资料或头像前，进入「厨房设置 → 导入备份」。只导入自己可信的文件。已有内容时覆盖会替换厨房数据，请先单独备份。核对菜谱、原图、头像、家宴和已提交点单，检查匿名菜单与邀请访问，换域名后重新分享链接和二维码。
+3. 在新站认领后、首次保存资料或头像前，进入「厨房设置 → 导入备份」。只导入自己可信的文件。已有内容时覆盖会替换厨房数据，请先单独备份。核对菜谱、原图、头像、家宴和已提交点单，检查匿名菜单与邀请访问，**导入会轮换所有家宴令牌**。即使沿用域名，也要向客人重发进行中的邀请链接和二维码。
 4. JSON 不迁移密码、通行密钥、会话或访客草稿。即使沿用域名也要为新库重新绑定通行密钥。在第二个浏览器验证登录并添加备用密钥，再考虑关闭密码登录。以后换域名前先启用密码并验证，换域名后重新绑定。切回旧站前先保留新站增量数据，两端不会自动同步。
+
+<a id="backup"></a>
 
 ## 4. 备份、升级与发布
 
-升级前停服复制整个 data 目录，包含 SQLite 的 WAL 等附属文件。保留旧镜像版本和配置，备份加密后另存。
+以下命令适用于 Docker Hub 模板。使用 GHCR 模板时，将 `-f compose.hub.yml` 换成 `--env-file .env.docker`。
+
+### 自动备份和恢复演练
+
+自动备份默认关闭。需要时在 Compose 环境变量中设置 `BACKUP_INTERVAL_HOURS=24`、`BACKUP_KEEP=7`，重新执行 up 命令。间隔支持 1 至 8760 个整小时，保留 1 至 365 份。服务启动时检查是否到期，以后每 10 分钟检查一次。没有历史快照时先创建一份。手动创建和自动创建共用保留数量。
 
 ```sh
-docker compose --env-file .env.docker stop
-sudo tar -czf "kitchen-$(date +%Y%m%d-%H%M%S).tar.gz" data
-docker compose --env-file .env.docker pull
-docker compose --env-file .env.docker up -d --no-build
+docker compose -f compose.hub.yml exec -T hometable node scripts/backup.mjs create
+docker compose -f compose.hub.yml exec -T hometable node scripts/backup.mjs status
+docker compose -f compose.hub.yml exec -T hometable node scripts/backup.mjs verify
 ```
 
-恢复时停服，把当前 data 改名留存，在原目录解压可信备份并检查属主，使用配套旧镜像重新启动。不要直接用旧程序打开升级过的库。
+`status` 显示数据盘可用字节、周期、保留数量和快照名。默认验证最新快照，指定历史版本时在 `verify` 后追加完整快照名。在线备份使用 SQLite 快照，复制照片并校验文件摘要、数据库结构、外键及照片引用，通过后才轮换旧快照。失败时查看容器日志，保留上一次完整备份。意外断电产生的 `.partial-` 目录不可用于恢复。
 
-[工作流](../.github/workflows/docker.yml) 在 main 推送、v 开头标签或手动运行时先测试容器，再向 GHCR 推送 linux/amd64 和 linux/arm64。默认分支更新 latest，版本标签保留原名，每次另有 sha-完整提交号。使用仓库内置 GITHUB_TOKEN，需要 Packages 写权限。首次发布后检查 Packages 的可见性。Fork 用户需启用 Actions，并替换 HOMETABLE_IMAGE 中的仓库名。发布不会自动更新 VPS。参考 [GitHub 镜像发布](https://docs.github.com/en/actions/tutorials/publish-packages/publish-docker-images) 和 [Docker 多平台构建](https://docs.docker.com/build/ci/github-actions/multi-platform/)。
+默认保存在 `./data/backups/`。每份快照包含完整数据库、照片、凭据及会话，**请另存一份加密的异地副本**。建议为数据和所有保留快照再多留一份完整备份的空间。创建前会检查目标盘容量，按数据库及照片大小估算另预留 64 MiB。若使用独立磁盘，将它挂载至可由 UID 1000 写入的 `/backups`，并在服务的 environment 中加入 `BACKUP_DIR: /backups`。以下示例按默认路径编写。
+
+恢复前先用 verify 验证目标快照。将以下命令中的快照名替换为 status 列出的实际名称。使用空目录演练，并保持生产目录不变。
+
+```sh
+snapshot=hometable-请替换为实际快照名
+docker compose -f compose.hub.yml exec -T hometable node scripts/backup.mjs verify "$snapshot" &&
+sudo mkdir ./data-restore &&
+sudo cp -a "./data/backups/$snapshot/hometable.db" "./data/backups/$snapshot/photos" ./data-restore/ &&
+sudo chown 1000:1000 ./data-restore &&
+sudo chmod 700 ./data-restore
+```
+
+确认新目录包含数据库、照片且属主正确后，确需切换时停服，把 `./data` 改名为 `./data-before-日期时间` 留存，再将 `./data-restore` 改名为 `./data`。使用匹配快照的镜像启动，检查登录、照片和家宴。不要混合新旧数据库的 WAL 文件。发生故障时回到停服前留存的整个目录和原版本镜像。恢复历史快照也会恢复当时的认证状态，请重新核对登录设备。新建的恢复目录与改名的生产目录都需远离 Git 和公开站点目录。
+
+### 升级
+
+先记下旧镜像的摘要或固定版本，确保有回退路径。先拉取新镜像，确认成功后再停服。保留一份停服时的数据目录备份。压缩包不重复包含本机自动快照。若任何命令失败，先检查报错并在必要时用原容器 `docker compose -f compose.hub.yml start` 恢复服务。
+
+```sh
+docker compose -f compose.hub.yml pull &&
+docker compose -f compose.hub.yml stop &&
+sudo tar --exclude=data/backups -czf "kitchen-$(date +%Y%m%d-%H%M%S).tar.gz" data &&
+docker compose -f compose.hub.yml up -d --no-build --pull never --wait
+```
+
+停服时的压缩包可解压到新的空目录，检查属主后按上文切换。不要直接用旧程序打开升级过的库。
+
+### 镜像发布
+
+[工作流](../.github/workflows/docker.yml) 在主分支的拉取请求、main 推送、v 开头标签或手动触发时检查构建、代码规范、浏览器、Workers、Node 和 Docker 镜像，并在临时外部网络中用 Compose 验证目录挂载和重建。拉取请求只做检查。其余触发方式通过后向 GHCR 推送 linux/amd64 和 linux/arm64。默认分支更新 latest，版本标签保留原名，每次另有 sha-完整提交号。使用仓库内置 GITHUB_TOKEN，需要 Packages 写权限。首次发布后检查 Packages 的可见性。Fork 用户需启用 Actions，并替换 HOMETABLE_IMAGE 中的仓库名。发布不会自动更新 VPS。参考 [GitHub 镜像发布](https://docs.github.com/en/actions/tutorials/publish-packages/publish-docker-images) 和 [Docker 多平台构建](https://docs.docker.com/build/ci/github-actions/multi-platform/)。
 
 本机回归使用 Node 24、OpenSSL、Playwright Chromium 运行 `npm run test:node`，再用 Docker 运行 `npm run test:docker`。测试使用独立临时数据，不连接线上厨房。
 

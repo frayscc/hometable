@@ -54,18 +54,23 @@ export interface Order {
   visitorId: string
   nickname: string
   recipeIds: string[]
+  recipeNames?: Record<string, string>
   note: string
   updatedAt: string
 }
+export type Receipt = Pick<Order, 'nickname' | 'recipeIds' | 'recipeNames' | 'note' | 'updatedAt'>
 export interface GuestState {
   visitorId: string
   nickname: string
   recipeIds: string[]
   note: string
   submitted: boolean
+  receipt?: Receipt
 }
 export interface Store {
   version: number
+  orderRevision?: number
+  inviteVersion?: string
   recipes: Recipe[]
   feasts: Feast[]
   orders: Order[]

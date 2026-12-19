@@ -20,8 +20,8 @@
     "deploy": "wrangler d1 migrations apply DB --remote --config wrangler.jsonc && wrangler deploy --config wrangler.jsonc --keep-vars",
     "build:server": "tsc -p tsconfig.server.json && esbuild server/index.ts --bundle --target=node24 --platform=node --format=esm --outfile=.local/server.mjs",
     "start": "node .local/server.mjs",
-    "test:node": "node scripts/local-secret.mjs && npm run build && npm run build:server && node --experimental-transform-types --test server/storage.test.mjs && node scripts/check-server.mjs && playwright test -c integration/node.config.ts",
-    "test:docker": "docker compose --env-file .env.docker.example config -q && docker build -t hometable:verify . && node scripts/check-server.mjs hometable:verify"
+    "test:node": "node scripts/local-secret.mjs && npm run build && npm run build:server && node --experimental-transform-types --test server/storage.test.mjs scripts/backup.test.mjs && node scripts/check-server.mjs && playwright test -c integration/node.config.ts",
+    "test:docker": "docker compose --env-file .env.docker.example config -q && docker compose -f compose.hub.yml config -q && docker build -t hometable:verify . && node scripts/check-server.mjs hometable:verify && node scripts/check-compose.mjs hometable:verify"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",

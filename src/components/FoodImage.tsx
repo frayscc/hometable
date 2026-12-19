@@ -11,11 +11,18 @@ type Props = {
   versions?: Versions
   priority?: boolean
   large?: boolean
+  onUnavailable?: () => void
 }
 const pending = new Set<() => void>()
 let active = 0
+function connection() {
+  return (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } })
+    .connection
+}
 function pump() {
-  while (active < 8 && pending.size) {
+  const link = connection()
+  const limit = link?.saveData || /2g|3g/.test(link?.effectiveType ?? '') ? 3 : 8
+  while (active < limit && pending.size) {
     const start = pending.values().next().value!
     pending.delete(start)
     start()
@@ -45,9 +52,10 @@ function Picture({
   versions,
   priority = false,
   large = false,
+  onUnavailable,
 }: Props) {
   const ref = useRef<HTMLImageElement>(null)
-  const queued = !priority && !!versions
+  const queued = !priority && (!!versions || !!src?.startsWith('/api/media/'))
   const [ready, setReady] = useState(!queued)
   const [retry, setRetry] = useState(0)
   const [legacy, setLegacy] = useState(false)
@@ -93,10 +101,8 @@ function Picture({
       </div>
     )
   const v = versions
-  const connection = (
-    navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }
-  ).connection
-  const reduced = !large && (connection?.saveData || connection?.effectiveType?.includes('2g'))
+  const link = connection()
+  const reduced = link?.saveData || link?.effectiveType?.includes('2g')
   const candidates =
     v && !reduced
       ? large
@@ -133,6 +139,7 @@ function Picture({
       }}
       onError={() => {
         finish.current()
+        if (retry === 1) onUnavailable?.()
         setRetry((n) => Math.min(n + 1, 2))
       }}
     />

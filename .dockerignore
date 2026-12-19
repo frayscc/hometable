@@ -5,6 +5,7 @@
 !index.html
 !vite.config.ts
 !scripts/production-assets.mjs
+!scripts/backup.mjs
 !src/**
 !worker/**
 !server/**

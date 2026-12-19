@@ -13,6 +13,7 @@ ENV NODE_ENV=production PORT=8787 DATA_DIR=/data
 COPY --from=build /app/.local/server.mjs .local/server.mjs
 COPY --from=build /app/.local/site .local/site
 COPY --from=build /app/migrations migrations
+COPY --from=build /app/scripts/backup.mjs scripts/backup.mjs
 RUN mkdir /data && chown node:node /data
 USER node
 EXPOSE 8787

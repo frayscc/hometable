@@ -1,4 +1,8 @@
-import { useState, useRef } from 'react'
+import { ApiError } from '../data/api'
+import { DraftConflict } from '../components/DraftConflict'
+import { useEditorDraft } from '../data/editorDrafts'
+import { EditConflict, mergeEdits } from '../data/mergeEdits'
+import { useState, useRef, useMemo } from 'react'
 import type { FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ArrowLeft, Plus, ImagePlus, X, GripVertical, Star, Crop } from 'lucide-react'
@@ -12,6 +16,8 @@ export default function RecipeEditor() {
   const { id } = useParams()
   const { recipes, categories } = useStore()
   const existing = recipes.find((r) => r.id === id)
+  const [baseline, setBaseline] = useState(() => existing)
+  const [conflict, setConflict] = useState('')
   const [draft, setDraft] = useState<Recipe>(() =>
     existing
       ? structuredClone(existing)
@@ -40,6 +46,17 @@ export default function RecipeEditor() {
   const [preview, setPreview] = useState<string>()
   const [dirty, setDirty] = useState(false)
   const [leave, setLeave] = useState(false)
+  const snapshot = useMemo(
+    () => ({ baseline, draft, tagText, pending }),
+    [baseline, draft, tagText, pending],
+  )
+  const { ready, discard } = useEditorDraft('recipe/' + (id || 'new'), dirty, snapshot, (saved) => {
+    setBaseline(saved.baseline)
+    setDraft(saved.draft)
+    setTagText(saved.tagText)
+    setPending(saved.pending)
+    setDirty(true)
+  })
   const drag = useRef(0)
   const nav = useNavigate()
   const toast = useToast()
@@ -51,6 +68,10 @@ export default function RecipeEditor() {
     const files = Array.from(input.files ?? [])
     input.value = ''
     if (!files.length) return
+    if (files.length + draft.photos.length > 60) {
+      setError('每道菜最多保存 60 张照片，请减少本次选择的数量。')
+      return
+    }
     setBusy(true)
     try {
       const photos: Photo[] = []
@@ -111,20 +132,29 @@ export default function RecipeEditor() {
             .filter(Boolean),
         }
         const i = s.recipes.findIndex((r) => r.id === id)
-        if (i >= 0) s.recipes[i] = value
-        else s.recipes.unshift(value)
-        s.tags = Array.from(new Set([...s.tags, ...value.tags]))
+        if (id && i < 0) throw new EditConflict('这篇手记已被删除。')
+        if (i >= 0) s.recipes[i] = mergeEdits(baseline, value, s.recipes[i])
+        else {
+          if (s.recipes.some((r) => r.id === value.id)) throw new EditConflict('这篇手记已保存。')
+          s.recipes.unshift(value)
+        }
+        s.tags = Array.from(new Set([...s.tags, ...s.recipes[i >= 0 ? i : 0].tags]))
       })
+      await discard()
       setDirty(false)
       toast('这道味道，记下了。')
       nav(`/recipes/${draft.id}`)
     } catch (e) {
-      setError(e instanceof Error ? e.message : '保存失败，请重试')
+      // KitchenGate handles expired access and unmounting flushes the draft.
+      if (e instanceof ApiError && e.status === 401) return
+      if (e instanceof EditConflict) setConflict(e.message)
+      else setError(e instanceof Error ? e.message : '保存失败，请重试')
     } finally {
       setBusy(false)
     }
   }
-  if (id && !existing)
+  if (!ready) return <p role="status">正在打开…</p>
+  if (id && !existing && !dirty)
     return (
       <Empty text="找不到这篇手记">
         <Link to="/recipes">返回菜谱</Link>
@@ -409,6 +439,17 @@ export default function RecipeEditor() {
           <img className="lightbox" src={preview} alt="成品照片" />
         </Modal>
       )}
+      {(conflict || (id && !existing && dirty)) && (
+        <DraftConflict
+          message={conflict || '这篇手记已被删除。'}
+          draft={{ ...draft, tags: tagText.split(/[,，、]/) }}
+          discard={discard}
+          close={() => {
+            setConflict('')
+            if (!existing && id) nav('/recipes')
+          }}
+        />
+      )}
       {leave && (
         <Modal title="手记还没有保存" onClose={() => setLeave(false)}>
           <p>离开后，本次编辑内容不会保存。</p>
@@ -416,7 +457,14 @@ export default function RecipeEditor() {
             <button type="button" className="btn" onClick={() => setLeave(false)}>
               继续写
             </button>
-            <button type="button" className="btn danger" onClick={() => nav('/recipes')}>
+            <button
+              type="button"
+              className="btn danger"
+              onClick={async () => {
+                await discard()
+                nav('/recipes')
+              }}
+            >
               放弃编辑
             </button>
           </div>

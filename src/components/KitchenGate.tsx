@@ -1,6 +1,6 @@
 import { passkey, describeAuthError, fetchAuthStatus } from '../data/passkeys'
 import { Fingerprint } from 'lucide-react'
-import { useState, useEffect, type ReactNode } from 'react'
+import { useRef, useState, useEffect, type ReactNode } from 'react'
 import { useLocation } from 'react-router-dom'
 import { connected, ApiError, request, type AuthStatus } from '../data/api'
 import { loadKitchen, refreshOrders, refreshInvite } from '../data/repository'
@@ -36,6 +36,17 @@ function Access({ token, children }: { token: string; children: ReactNode }) {
         .catch(() => setPhase('error'))
   }, [phase, pathname])
   const [error, setError] = useState('')
+  const [recovered, setRecovered] = useState(false)
+  useEffect(() => {
+    if (token) return
+    const login = () => {
+      setError('')
+      setRecovered(false)
+      setPhase('login')
+    }
+    window.addEventListener('hometable:login-required', login)
+    return () => window.removeEventListener('hometable:login-required', login)
+  }, [token])
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     let live = true
@@ -54,28 +65,37 @@ function Access({ token, children }: { token: string; children: ReactNode }) {
       live = false
     }
   }, [token, attempt, home])
+  const showOrders = pathname === '/' || /^\/feasts(?:\/(?!new$)[^/]+)?\/?$/.test(pathname)
+  const wasAway = useRef(false)
+  const polling = useRef(false)
   useEffect(() => {
     if (phase !== 'ready') return
-    let pending = false
+    const sessionOnly = !token && !showOrders
+    let live = true
     const refresh = () => {
-      if (!document.hidden && !pending) {
-        pending = true
-        void (token ? refreshInvite(token) : refreshOrders())
+      if (!document.hidden && !polling.current) {
+        polling.current = true
+        void (
+          token ? refreshInvite(token) : sessionOnly ? request('owner/session') : refreshOrders()
+        )
           .catch((e) => {
-            if (e instanceof ApiError && e.status === 401) setPhase('login')
+            if (live && e instanceof ApiError && e.status === 401) setPhase('login')
           })
           .finally(() => {
-            pending = false
+            polling.current = false
           })
       }
     }
-    const interval = setInterval(refresh, 10000)
+    if (wasAway.current && showOrders) refresh()
+    wasAway.current = sessionOnly
+    const interval = setInterval(refresh, sessionOnly ? 60000 : 10000)
     document.addEventListener('visibilitychange', refresh)
     return () => {
+      live = false
       clearInterval(interval)
       document.removeEventListener('visibilitychange', refresh)
     }
-  }, [token, phase])
+  }, [token, phase, showOrders])
   if (phase === 'ready') return children
   if (phase === 'login' && pathname === '/') return <MenuPage initial={initial} />
   const retry = () => {
@@ -154,6 +174,7 @@ function Access({ token, children }: { token: string; children: ReactNode }) {
           ) : (
             <div className="access-panel">
               <h1>回到厨房</h1>
+              {recovered && <p role="status">密码已重设，请用新密码登录。</p>}
               {authStatus.canPasswordLogin && (
                 <form
                   onSubmit={async (e) => {
@@ -220,8 +241,52 @@ function Access({ token, children }: { token: string; children: ReactNode }) {
                 </>
               )}
               {!authStatus.canPasswordLogin && !authStatus.hasPasskey && (
-                <p role="alert">当前没有可用的登录方式，请检查服务配置。</p>
+                <p role="alert">{error || '当前域名没有可用的登录方式，请使用恢复码或原域名。'}</p>
               )}
+              <details className="security-tools">
+                <summary>使用恢复码</summary>
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault()
+                    const form = e.currentTarget
+                    const fields = new FormData(form)
+                    setBusy(true)
+                    setError('')
+                    setRecovered(false)
+                    try {
+                      await request('auth/recover', 'POST', Object.fromEntries(fields))
+                      form.reset()
+                      form.closest('details')?.removeAttribute('open')
+                      setPassword('')
+                      setRecovered(true)
+                      syncAuthStatus()
+                    } catch (err) {
+                      setError(describeAuthError(err))
+                    } finally {
+                      setBusy(false)
+                    }
+                  }}
+                >
+                  <label>
+                    一次性恢复码
+                    <input type="password" required name="code" autoComplete="one-time-code" />
+                  </label>
+                  <label>
+                    重设密码
+                    <input
+                      type="password"
+                      required
+                      name="newPassword"
+                      minLength={8}
+                      autoComplete="new-password"
+                    />
+                  </label>
+                  <p className="muted">恢复后会开启密码登录，所有设备需重新登录。</p>
+                  <button className="btn full" disabled={busy}>
+                    确认恢复
+                  </button>
+                </form>
+              </details>
             </div>
           )
         ) : phase === 'error' ? (

@@ -1,9 +1,21 @@
 // Run the exact generic Worker bundle against disposable in-memory bindings.
 import { convertV4MiniflareOptions, Miniflare, Log, LogLevel } from 'miniflare'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
+import { unstable_splitSqlQuery } from 'wrangler'
 import { createHash, randomBytes } from 'node:crypto'
 import assert from 'node:assert/strict'
 const script = readFileSync('.local/bundle/index.js', 'utf8')
+
+// Use Wrangler's parser to keep multi-statement triggers intact.
+async function migrate(db, checkUpgrade) {
+  for (const file of readdirSync('migrations')
+    .filter((name) => name.endsWith('.sql'))
+    .sort()) {
+    const statements = unstable_splitSqlQuery(readFileSync('migrations/' + file, 'utf8'))
+    await db.batch(statements.map((sql) => db.prepare(sql)))
+    if (checkUpgrade && file === '0002_passkeys.sql') await checkUpgrade()
+  }
+}
 
 function extractCookie(setCookieHeader, name) {
   if (!setCookieHeader) return ''
@@ -44,15 +56,16 @@ for (const origin of ['', 'https://family.example.workers.dev', 'https://kitchen
     assert.equal((await get('/api/home')).status, origin ? 503 : 403)
     if (!origin) continue
     const db = await mf.getD1Database('DB')
-    const one = readFileSync('migrations/0001_kitchen.sql', 'utf8')
-    const two = readFileSync('migrations/0002_passkeys.sql', 'utf8')
-    const three = readFileSync('migrations/0003_password_auth.sql', 'utf8')
-    const parts = two.split('CREATE TRIGGER')
-    const statements = (one + '\n' + parts[0] + '\n' + three)
-      .split(';')
-      .map((s) => s.trim())
-      .filter(Boolean)
-    await db.batch([...statements, 'CREATE TRIGGER' + parts[1]].map((s) => db.prepare(s)))
+    await migrate(db, async () => {
+      assert.equal((await get('/api/home')).status, 503)
+      await db.prepare("INSERT INTO sessions VALUES('upgrade-test',unixepoch()+3600)").run()
+    })
+    assert.equal(
+      await db.prepare("SELECT digest FROM sessions WHERE digest='upgrade-test'").first('digest'),
+      'upgrade-test',
+    )
+    // The previously deployed Worker must still be able to log in after migration.
+    await db.prepare("INSERT INTO sessions VALUES('rollback-test',unixepoch()+3600)").run()
     assert.deepEqual((await (await get('/api/home')).json()).dishes, [])
     const key = 'a'.repeat(64) + '.jpeg'
     const bytes = readFileSync('public/demo/52945.jpg')
@@ -165,6 +178,7 @@ for (const origin of ['', 'https://family.example.workers.dev', 'https://kitchen
       ).status,
       200,
     )
+    assert.equal((await get('/api/owner/kitchen', { cookie: ownerCookie })).status, 200)
     const reloginRes = await post('/api/auth/login', { password: 'kitchen-password-456' })
     assert.equal(reloginRes.status, 200)
     ownerCookie = extractCookie(reloginRes.headers.get('set-cookie'), 'ht_owner')
@@ -263,7 +277,10 @@ for (const origin of ['', 'https://family.example.workers.dev', 'https://kitchen
     const signedPubCover = menu.dishes[0].cover
     assert.match(signedPubCover, /\?pub=1&sig=[0-9a-f]{64}$/)
     assert.equal((await get(signedPubCover)).status, 200)
-    assert.equal((await get(signedPubCover.slice(0, -1) + (signedPubCover.endsWith('0') ? '1' : '0'))).status, 404)
+    assert.equal(
+      (await get(signedPubCover.slice(0, -1) + (signedPubCover.endsWith('0') ? '1' : '0'))).status,
+      404,
+    )
 
     // Guest invite category ordering + signed media URLs
     const inviteRes = await get('/api/invite/' + token)
@@ -338,25 +355,57 @@ for (const origin of ['', 'https://family.example.workers.dev', 'https://kitchen
     assert.equal((await get(signedPubCover)).status, 404)
 
     // Backup overwrite: true replaces existing recipes, feasts, and orders
-    const overwriteRes = await post(
-      '/api/owner/kitchen',
-      {
-        revision: 4,
-        host: '新主人',
-        categories: ['荤菜'],
-        tags: [],
-        recipes: [],
-        feasts: [],
-        restoreOrders: [],
-        overwrite: true,
-      },
-      { cookie: ownerCookie, method: 'PUT' },
-    )
+    const latest = await get('/api/owner/kitchen', { cookie: ownerCookie })
+    assert.equal(latest.status, 200)
+    const { orderRevision } = await latest.json()
+    assert.equal(orderRevision, 1)
+    const restore = (version) =>
+      post(
+        '/api/owner/kitchen',
+        {
+          revision: 4,
+          orderRevision: version,
+          host: '新主人',
+          categories: ['荤菜'],
+          tags: [],
+          recipes: [],
+          feasts: [],
+          restoreOrders: [],
+          overwrite: true,
+        },
+        { cookie: ownerCookie, method: 'PUT' },
+      )
+    assert.equal((await restore()).status, 400)
+    assert.equal((await restore(orderRevision - 1)).status, 409)
+    const point = () => get('/api/owner/restore-point', { cookie: ownerCookie })
+    assert.equal((await point()).status, 404)
+    const overwriteRes = await restore(orderRevision)
     assert.equal(overwriteRes.status, 200)
     const overwritten = await overwriteRes.json()
     assert.equal(overwritten.recipes.length, 0)
     assert.equal(overwritten.feasts.length, 0)
     assert.equal(overwritten.orders.length, 0)
+    assert.equal((await get('/api/owner/restore-point')).status, 401)
+    const previous = await (await point()).json()
+    assert.equal(previous.recipes.length, seedPayload.recipes.length)
+    assert.equal(previous.feasts[0].token, '')
+    assert.equal(previous.orders.length, 1)
+
+    // Redeem once, revoke existing sessions, and check the new login without printing credentials.
+    const response = await post(
+      '/api/owner/devices',
+      { action: 'recovery' },
+      { cookie: ownerCookie },
+    )
+    assert.equal(response.status, 200)
+    const { code } = await response.json()
+    assert.ok(typeof code === 'string' && code.length > 0)
+    const newPassword = randomBytes(20).toString('hex')
+    const recover = () => post('/api/auth/recover', { code, newPassword })
+    assert.equal((await recover()).status, 200)
+    assert.equal((await point()).status, 401)
+    assert.equal((await recover()).status, 401)
+    assert.equal((await post('/api/auth/login', { password: newPassword })).status, 200)
 
     console.log('passed', origin)
   } finally {
@@ -385,15 +434,7 @@ for (const origin of ['', 'https://family.example.workers.dev', 'https://kitchen
   )
   try {
     const db = await mf.getD1Database('DB')
-    const one = readFileSync('migrations/0001_kitchen.sql', 'utf8')
-    const two = readFileSync('migrations/0002_passkeys.sql', 'utf8')
-    const three = readFileSync('migrations/0003_password_auth.sql', 'utf8')
-    const parts = two.split('CREATE TRIGGER')
-    const statements = (one + '\n' + parts[0] + '\n' + three)
-      .split(';')
-      .map((s) => s.trim())
-      .filter(Boolean)
-    await db.batch([...statements, 'CREATE TRIGGER' + parts[1]].map((s) => db.prepare(s)))
+    await migrate(db)
     const setupRes = await mf.dispatchFetch(origin + '/api/auth/setup', {
       method: 'POST',
       headers: { origin, 'Content-Type': 'application/json' },

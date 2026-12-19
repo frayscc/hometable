@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 const baseURL = 'https://localhost:8794'
 export default defineConfig({
   testDir: '.',
-  testMatch: 'kitchen.spec.ts',
+  testMatch: '*.spec.ts',
   workers: 1,
   timeout: 60000,
   reporter: 'list',

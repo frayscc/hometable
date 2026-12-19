@@ -1,10 +1,11 @@
+import { feastPhoto } from '../data/feastPhoto'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Plus, ArrowUpRight, CalendarDays, Users } from 'lucide-react'
 import { useStore, formatDate, inviteStatus } from '../data/repository'
 import { PageTitle, FoodImage, Empty } from '../components/ui'
 export default function Feasts() {
-  const { feasts, orders } = useStore()
+  const { feasts, orders, recipes } = useStore()
   const [filter, setFilter] = useState('全部家宴')
   const filtered = feasts.filter(
     (f) =>
@@ -38,7 +39,7 @@ export default function Feasts() {
         {filtered.map((f) => (
           <Link className="feast-card" key={f.id} to={`/feasts/${f.id}`}>
             <div className="feast-card-image">
-              <FoodImage versions={f.versions} src={f.cover} alt={f.name} />
+              <FoodImage {...feastPhoto(f, recipes)} alt={f.name} />
               <span className={`status ${inviteStatus(f) === 'valid' ? '' : 'quiet'}`}>
                 {inviteStatus(f) === 'valid'
                   ? '开放点菜中'

@@ -1,3 +1,4 @@
+import { feastPhoto } from '../data/feastPhoto'
 import { useState, useEffect } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import {
@@ -14,8 +15,14 @@ import {
   RefreshCw,
 } from 'lucide-react'
 import QRCode from 'qrcode'
-import { useStore, repository, formatDate, inviteStatus, uid } from '../data/repository'
-import type { Feast } from '../types'
+import {
+  useStore,
+  repository,
+  formatDate,
+  inviteStatus,
+  uid,
+  type FeastChange,
+} from '../data/repository'
 import { FoodImage, Modal, Empty } from '../components/ui'
 import { useToast } from '../components/toast-context'
 export default function FeastDetail() {
@@ -53,9 +60,7 @@ export default function FeastDetail() {
     .filter((x) => x.people.length)
     .sort((a, b) => b.people.length - a.people.length)
   const finalDishes = recipes.filter((r) => f.finalMenu[r.id])
-  const patch = async (
-    changes: Partial<Pick<Feast, 'finalMenu' | 'status' | 'deadline' | 'token'>>,
-  ) => {
+  const patch = async (changes: FeastChange) => {
     try {
       await repository.patchFeast(f.id, changes)
       return true
@@ -63,6 +68,16 @@ export default function FeastDetail() {
       toast(e instanceof Error ? e.message : '保存失败')
       return false
     }
+  }
+  function adjust(recipeId: string, action: 'toggle' | 'remove' | 'add' | 1 | -1) {
+    void patch(({ finalMenu }) => {
+      const next = { ...finalMenu }
+      if (action === 'remove' || (action === 'toggle' && next[recipeId])) delete next[recipeId]
+      else if (typeof action === 'number') {
+        if (next[recipeId]) next[recipeId] = Math.max(1, next[recipeId] + action)
+      } else next[recipeId] ??= 1
+      return { finalMenu: next }
+    })
   }
   async function copyFinalMenu() {
     if (!finalDishes.length) return
@@ -102,7 +117,7 @@ export default function FeastDetail() {
         </div>
       </div>
       <section className="feast-detail-hero">
-        <FoodImage priority large versions={f.versions} src={f.cover} alt={f.name} />
+        <FoodImage priority large {...feastPhoto(f, recipes)} alt={f.name} />
         <div>
           <span className={`status ${inviteStatus(f) === 'valid' ? '' : 'quiet'}`}>
             {inviteStatus(f) === 'valid'
@@ -163,14 +178,16 @@ export default function FeastDetail() {
               <div className="ordered-dishes">
                 {o.recipeIds.map((rid) => {
                   const r = recipes.find((r) => r.id === rid)
+                  const name = o.recipeNames?.[rid] ?? r?.name ?? '已移除的菜谱'
+                  if (!r) return <span key={rid}>{name}</span>
                   return (
                     <Link key={rid} to={`/recipes/${rid}`}>
                       <FoodImage
                         versions={r?.photos[0]?.versions}
                         src={r?.photos[0]?.url}
-                        alt={r?.name || '已移除的菜谱'}
+                        alt={name}
                       />
-                      <span>{r?.name || '已移除的菜谱'}</span>
+                      <span>{name}</span>
                     </Link>
                   )
                 })}
@@ -210,12 +227,7 @@ export default function FeastDetail() {
                 </strong>
                 <button
                   className={`btn ${f.finalMenu[r.id] ? 'active' : ''}`}
-                  onClick={() => {
-                    const nextMenu = { ...f.finalMenu }
-                    if (nextMenu[r.id]) delete nextMenu[r.id]
-                    else nextMenu[r.id] = 1
-                    void patch({ finalMenu: nextMenu })
-                  }}
+                  onClick={() => adjust(r.id, 'toggle')}
                 >
                   {f.finalMenu[r.id] ? (
                     <>
@@ -266,32 +278,17 @@ export default function FeastDetail() {
                 <div className="quantity">
                   <button
                     aria-label={`减少${r.name}份数`}
-                    onClick={() => {
-                      if (f.finalMenu[r.id] > 1) {
-                        void patch({ finalMenu: { ...f.finalMenu, [r.id]: f.finalMenu[r.id] - 1 } })
-                      }
-                    }}
+                    disabled={f.finalMenu[r.id] <= 1}
+                    onClick={() => adjust(r.id, -1)}
                   >
                     <Minus size={14} />
                   </button>
                   <span>{f.finalMenu[r.id]} 份</span>
-                  <button
-                    aria-label={`增加${r.name}份数`}
-                    onClick={() =>
-                      void patch({ finalMenu: { ...f.finalMenu, [r.id]: f.finalMenu[r.id] + 1 } })
-                    }
-                  >
+                  <button aria-label={`增加${r.name}份数`} onClick={() => adjust(r.id, 1)}>
                     <Plus size={14} />
                   </button>
                 </div>
-                <button
-                  className="text-link muted"
-                  onClick={() => {
-                    const nextMenu = { ...f.finalMenu }
-                    delete nextMenu[r.id]
-                    void patch({ finalMenu: nextMenu })
-                  }}
-                >
+                <button className="text-link muted" onClick={() => adjust(r.id, 'remove')}>
                   移除
                 </button>
               </div>
@@ -303,11 +300,7 @@ export default function FeastDetail() {
               {recipes
                 .filter((r) => !f.finalMenu[r.id])
                 .map((r) => (
-                  <button
-                    className="btn"
-                    key={r.id}
-                    onClick={() => void patch({ finalMenu: { ...f.finalMenu, [r.id]: 1 } })}
-                  >
+                  <button className="btn" key={r.id} onClick={() => adjust(r.id, 'add')}>
                     {r.name} <Plus size={14} />
                   </button>
                 ))}
@@ -348,13 +341,13 @@ export default function FeastDetail() {
                 <button
                   key={n}
                   onClick={async () => {
-                    const base = Math.max(Date.parse(f.deadline) || 0, Date.now())
-                    const deadline = new Date(base + n * 86400000).toISOString()
                     if (
-                      !(await patch({
-                        deadline,
-                        ...(f.status === 'ended' ? { status: 'open' } : {}),
-                      }))
+                      !(await patch((current) => ({
+                        deadline: new Date(
+                          Math.max(Date.parse(current.deadline), Date.now()) + n * 86400000,
+                        ).toISOString(),
+                        ...(current.status === 'ended' ? { status: 'open' as const } : {}),
+                      })))
                     )
                       return
                     toast(`有效期已延长 ${n} 天`)

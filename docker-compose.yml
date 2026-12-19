@@ -16,5 +16,7 @@ services:
       TRUST_PROXY: "1"
       PORT: "8787"
       DATA_DIR: /data
+      BACKUP_INTERVAL_HOURS: "${BACKUP_INTERVAL_HOURS:-0}"
+      BACKUP_KEEP: "${BACKUP_KEEP:-7}"
     volumes:
       - ./data:/data

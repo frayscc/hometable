@@ -6,6 +6,7 @@ import { Readable } from 'node:stream'
 
 const valid = /^[a-f0-9]{64}\.(jpeg|webp|png)$/
 export class Photos {
+  private usage?: { until: number; bytes: Promise<number> }
   constructor(private readonly dir: string) {
     mkdirSync(dir, { recursive: true, mode: 0o700 })
   }
@@ -25,10 +26,33 @@ export class Photos {
     try {
       await writeFile(tmp, new Uint8Array(bytes), { flag: 'wx', mode: 0o600 })
       await rename(tmp, dest)
+      this.usage = undefined
     } catch (e) {
       await unlink(tmp).catch(() => {})
       throw e
     }
+  }
+  async bytes() {
+    if (this.usage && this.usage.until > Date.now()) return this.usage.bytes
+    const bytes = this.measure()
+    this.usage = { bytes, until: Date.now() + 60_000 }
+    try {
+      return await bytes
+    } catch (error) {
+      if (this.usage?.bytes === bytes) this.usage = undefined
+      throw error
+    }
+  }
+  private async measure() {
+    let total = 0
+    for (const key of await readdir(this.dir)) {
+      if (!valid.test(key)) continue
+      const info = await lstat(this.path(key)).catch((e) => {
+        if (e.code !== 'ENOENT') throw e
+      })
+      if (info?.isFile()) total += info.size
+    }
+    return total
   }
   async get(key: string) {
     try {
@@ -60,5 +84,6 @@ export class Photos {
       await unlink(path).catch((e) => {
         if (e.code !== 'ENOENT') throw e
       })
+    this.usage = undefined
   }
 }

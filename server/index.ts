@@ -1,8 +1,11 @@
 import { serve } from '@hono/node-server'
 import { serveStatic } from '@hono/node-server/serve-static'
 import { Hono } from 'hono'
+import { compress } from 'hono/compress'
+import { spawn } from 'node:child_process'
 import { timingSafeEqual } from 'node:crypto'
 import { readFileSync, mkdirSync } from 'node:fs'
+import { statfs } from 'node:fs/promises'
 import { isIP } from 'node:net'
 import { join } from 'node:path'
 import worker from '../worker/index'
@@ -40,6 +43,10 @@ const env: Bindings = {
   equalBytes: timingSafeEqual,
   DB: db as unknown as D1Database,
   PHOTOS: photos as unknown as R2Bucket,
+  async storageStatus() {
+    const disk = await statfs(DATA_DIR)
+    return { freeBytes: disk.bavail * disk.bsize, photoBytes: await photos.bytes() }
+  },
 }
 const site = '.local/site'
 const rules = readFileSync(join(site, '_headers'), 'utf8')
@@ -60,7 +67,8 @@ const rules = readFileSync(join(site, '_headers'), 'utf8')
   })
 const app = new Hono<{ Bindings: { peer: string } }>()
 app.get('/healthz', async (c) => {
-  await db.prepare('SELECT id FROM kitchen LIMIT 1').first()
+  if (!(await db.prepare('SELECT id FROM kitchen WHERE id=1').first()))
+    return c.text('unavailable', 503)
   return c.text('ok')
 })
 app.use('*', async (c, next) => {
@@ -104,6 +112,8 @@ app.use('*', async (c, next) => {
       }
 })
 app.get('/_headers', (c) => c.notFound())
+// Only compress static text. API and media responses have their own cache policy.
+app.use('*', compress({ encoding: 'gzip' }))
 app.use('*', serveStatic({ root: site }))
 app.get('*', async (c, next) => {
   if (/^\/(assets|fonts|demo)\//.test(c.req.path) || /\.[^/]+$/.test(c.req.path))
@@ -120,5 +130,28 @@ const server = serve(
   },
   () => console.log('HomeTable listening on ' + PORT),
 )
+// The child checks the last completed snapshot so restarts do not trigger duplicate backups.
+if (process.env.BACKUP_INTERVAL_HOURS && process.env.BACKUP_INTERVAL_HOURS !== '0') {
+  let active = false
+  const tick = () => {
+    if (active) return
+    active = true
+    const child = spawn(process.execPath, ['scripts/backup.mjs', 'scheduled'], {
+      stdio: 'inherit',
+      env: {
+        DATA_DIR,
+        BACKUP_DIR: process.env.BACKUP_DIR,
+        BACKUP_KEEP: process.env.BACKUP_KEEP,
+        BACKUP_INTERVAL_HOURS: process.env.BACKUP_INTERVAL_HOURS,
+      },
+    })
+    child.on('error', () => console.error('Unable to start HomeTable backup'))
+    child.on('close', () => {
+      active = false
+    })
+  }
+  tick()
+  setInterval(tick, 600000).unref()
+}
 for (const signal of ['SIGTERM', 'SIGINT'])
   process.once(signal, () => server.close(() => db.close()))

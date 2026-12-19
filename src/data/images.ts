@@ -15,6 +15,8 @@ function encodeAdaptive(
 ) {
   let quality = startQuality
   let url = encode(canvas, quality)
+  // PNG is lossless; repeating it at a lower quality just blocks the main thread.
+  if (url.startsWith('data:image/png')) return url
   while (url.length * 0.75 > cap && quality > minQuality + 0.001) {
     quality = Math.max(minQuality, quality - 0.06)
     url = encode(canvas, quality)
@@ -97,7 +99,7 @@ export async function prepareImage(file: File, avatar = false) {
         )
       return { url: encode(canvas), needsCrop: false }
     }
-    const scale = Math.min(1, 1280 / Math.max(img.width, img.height))
+    const scale = Math.min(1, 1600 / Math.max(img.width, img.height))
     const c = document.createElement('canvas')
     c.width = Math.max(1, Math.round(img.width * scale))
     c.height = Math.max(1, Math.round(img.height * scale))
@@ -129,7 +131,7 @@ export function renderCrop(photo: Photo, img: HTMLImageElement, framing: Framing
   const source = photo.source ?? photo.url
   const { left, top, w, h } = cropRect(img.naturalWidth, img.naturalHeight, framing)
   const canvas = document.createElement('canvas')
-  canvas.width = Math.max(4, Math.floor(Math.min(w, 1280) / 4) * 4)
+  canvas.width = Math.max(4, Math.floor(Math.min(w, 1600) / 4) * 4)
   canvas.height = (canvas.width * 3) / 4
   const ctx = canvas.getContext('2d')!
   ctx.imageSmoothingQuality = 'high'

@@ -1,7 +1,9 @@
 import type { Menu } from './menu'
 import { ApiError, connected, persist, request } from './api'
 import { useSyncExternalStore } from 'react'
-import type { Store, Feast } from '../types'
+import type { Store, Feast, GuestState, Receipt } from '../types'
+export type FeastPatch = Partial<Pick<Feast, 'finalMenu' | 'status' | 'deadline' | 'token'>>
+export type FeastChange = FeastPatch | ((current: Feast) => FeastPatch)
 import { createSeed } from './seed'
 const KEY = 'hometable.prototype.v1'
 function read(): Store {
@@ -41,6 +43,7 @@ function publish(next: Store) {
 let revision = 0
 let generation = 0
 let guestToken = ''
+let inviteRequest = 0
 let queue = Promise.resolve()
 export function clearGuestDraft(token: string) {
   if (!token) return
@@ -49,6 +52,48 @@ export function clearGuestDraft(token: string) {
   } catch {
     /* Session storage may be disabled. */
   }
+}
+// Never adopt a receipt from sessionStorage. Resume draft choices only if the
+// server still has the same order the visitor originally started editing.
+function mergeGuestDraft(data: Store, draft?: GuestState) {
+  const f = data.feasts[0]
+  if (!f?.id) return
+  const saved = data.guests[f.id]
+  const editing =
+    draft &&
+    typeof draft.nickname === 'string' &&
+    Array.isArray(draft.recipeIds) &&
+    (!saved || f.allowEdit) &&
+    saved?.receipt?.updatedAt === draft.receipt?.updatedAt
+  const choices = editing ? draft : saved
+  if (!choices) return
+  data.guests[f.id] = {
+    visitorId: choices.visitorId,
+    nickname: saved?.nickname ?? choices.nickname,
+    recipeIds: choices.recipeIds.filter((id) => f.recipeIds.includes(id)),
+    note: typeof choices.note === 'string' ? choices.note : '',
+    submitted: Boolean(saved?.submitted),
+    receipt: saved?.receipt,
+  }
+}
+export function acceptReceipt(token: string, receipt: Receipt, rename = false) {
+  if (guestToken !== token) return false
+  const f = state.feasts[0]
+  if (!f?.id || !state.guests[f.id]) return false
+  ++inviteRequest // A pending GET may still contain the previous receipt.
+  repository.update((draft) => {
+    const guest = draft.guests[f.id]
+    guest.submitted = true
+    guest.receipt = receipt
+    guest.nickname = receipt.nickname
+    if (!rename) {
+      guest.recipeIds = receipt.recipeIds.filter((id) => f.recipeIds.includes(id))
+      guest.note = receipt.note
+    }
+    delete draft.inviteVersion
+  })
+  if (!rename) clearGuestDraft(token)
+  return true
 }
 export async function loadKitchen(token: string, home = false) {
   const seq = ++generation
@@ -59,50 +104,54 @@ export async function loadKitchen(token: string, home = false) {
   if (generation !== seq) return
   if ('dishes' in data) return data
   revision = data.revision ?? 0
-  // Unsubmitted selections (and in-progress edits when allowEdit is true) are cached in this tab.
-  // The server remains authoritative once submitted and cleared via clearGuestDraft.
-  const f = data.feasts[0]
-  if (token && f?.id && (!data.guests[f.id] || f.allowEdit)) {
+  if (token) {
+    let draft: GuestState | undefined
     try {
       const raw = sessionStorage.getItem('ht.draft.' + token)
-      if (raw) {
-        const draft = JSON.parse(raw)
-        if (typeof draft.nickname === 'string' && Array.isArray(draft.recipeIds)) {
-          data.guests[f.id] = {
-            ...draft,
-            submitted: Boolean(data.guests[f.id]?.submitted),
-            recipeIds: draft.recipeIds.filter((id: string) => f.recipeIds.includes(id)),
-          }
-        }
-      }
+      if (raw) draft = JSON.parse(raw)
     } catch {
       /* Session storage may be disabled. */
     }
+    mergeGuestDraft(data, draft)
   }
   publish(data)
 }
 export async function refreshInvite(token: string) {
   const seq = generation
-  const current = await request<Store>('invite/' + encodeURIComponent(token))
-  if (seq !== generation || guestToken !== token) return
+  const poll = ++inviteRequest
+  const since = state.inviteVersion ? '?since=' + encodeURIComponent(state.inviteVersion) : ''
+  const current = await request<Store | { unchanged: true }>(
+    'invite/' + encodeURIComponent(token) + since,
+  )
+  if (
+    seq !== generation ||
+    guestToken !== token ||
+    poll !== inviteRequest ||
+    'unchanged' in current
+  )
+    return
   const f = current.feasts[0]
-  if (f?.id && state.guests[f.id] && (!current.guests[f.id]?.submitted || f.allowEdit)) {
-    current.guests[f.id] = state.guests[f.id]
-  }
-  if (JSON.stringify(state) !== JSON.stringify(current)) publish(current)
+  mergeGuestDraft(current, f?.id ? state.guests[f.id] : undefined)
+  publish(current)
 }
 export async function refreshOrders() {
   const before = state
-  const orders = await request<Store['orders']>('owner/orders')
-  if (state === before && !guestToken && JSON.stringify(orders) !== JSON.stringify(state.orders))
-    publish({ ...state, orders })
+  const result = await request<{ unchanged: true } | Pick<Store, 'orderRevision' | 'orders'>>(
+    'owner/orders?since=' + (before.orderRevision ?? -1),
+  )
+  if (state === before && !guestToken && 'orders' in result)
+    publish({ ...state, orders: result.orders, orderRevision: result.orderRevision })
 }
 async function withConflictRecovery<T>(fn: () => Promise<T>): Promise<T> {
   try {
     return await fn()
   } catch (e) {
     if (e instanceof ApiError && e.status === 409) {
-      await loadKitchen('').catch(() => {})
+      try {
+        await loadKitchen('')
+      } catch {
+        throw new Error('同步失败，请检查网络后重新打开页面。')
+      }
       throw new Error('厨房已在其他设备更新，已为你同步最新内容，请再试一次')
     }
     throw e
@@ -120,13 +169,32 @@ function enqueue<T>(fn: (seq: number) => Promise<T>): Promise<T> {
   )
   return task
 }
-export async function restoreKitchen(data: Store, overwrite = false) {
-  if (!data || data.version !== 1 || !Array.isArray(data.recipes) || !Array.isArray(data.feasts))
+// A profile or avatar alone counts as existing data when importing a backup.
+export function hasKitchenData() {
+  return (
+    revision > 0 || state.recipes.length > 0 || state.feasts.length > 0 || state.orders.length > 0
+  )
+}
+function pruneMenu(next: Store) {
+  const valid = new Set(next.recipes.map((r) => r.id))
+  for (const f of next.feasts) {
+    f.recipeIds = f.recipeIds.filter((id) => valid.has(id))
+    for (const key of Object.keys(f.finalMenu)) if (!valid.has(key)) delete f.finalMenu[key]
+  }
+}
+export async function restoreKitchen(data: Store, overwrite = false, reviewed = state) {
+  if (
+    !data ||
+    data.version !== 1 ||
+    !Array.isArray(data.recipes) ||
+    !Array.isArray(data.feasts) ||
+    !Array.isArray(data.orders)
+  )
     throw new Error('请选择有效的 HomeTable 备份文件。')
-  if (!overwrite && (state.recipes.length > 0 || state.feasts.length > 0))
-    throw new Error('只能将 HomeTable 备份导入尚未写入的厨房。')
+  if (!overwrite && hasKitchenData()) throw new Error('只能将 HomeTable 备份导入尚未写入的厨房。')
   return enqueue(async (seq) => {
-    const { store: saved, skippedDemo } = await persist(data, revision, true, overwrite)
+    if (reviewed !== state) throw new Error('厨房数据已变化，请重新选择备份并核对')
+    const { store: saved, skippedDemo } = await persist(data, revision, state, true, overwrite)
     if (seq === generation) {
       revision = saved.revision
       publish(saved)
@@ -142,11 +210,7 @@ export const repository = {
       const next = structuredClone(state)
       mutate(next)
       if (!connected) {
-        const valid = new Set(next.recipes.map((r) => r.id))
-        for (const f of next.feasts) {
-          f.recipeIds = f.recipeIds.filter((key) => valid.has(key))
-          for (const key of Object.keys(f.finalMenu)) if (!valid.has(key)) delete f.finalMenu[key]
-        }
+        pruneMenu(next)
         localStorage.setItem(KEY, JSON.stringify(next))
       } else {
         const f = next.feasts[0]
@@ -163,10 +227,11 @@ export const repository = {
     return enqueue(async (seq) => {
       const next = structuredClone(state)
       mutate(next)
-      const { store: saved } = await persist(next, revision)
+      if (next.recipes.length < state.recipes.length) pruneMenu(next)
+      const { store: saved } = await persist(next, revision, state)
       if (seq === generation) {
         revision = saved.revision
-        publish(saved)
+        publish({ ...saved, orders: state.orders, orderRevision: state.orderRevision })
       }
     })
   },
@@ -195,20 +260,22 @@ export const repository = {
       }
     })
   },
-  async patchFeast(
-    feastId: string,
-    patch: Partial<Pick<Feast, 'finalMenu' | 'status' | 'deadline' | 'token'>>,
-  ) {
+  async patchFeast(feastId: string, change: FeastChange) {
+    // Resolve relative changes after earlier saves so two fast clicks compose.
+    const resolve = (f: Feast) => (typeof change === 'function' ? change(f) : change)
     if (!connected) {
       const next = {
         ...state,
-        feasts: state.feasts.map((f) => (f.id === feastId ? { ...f, ...patch } : f)),
+        feasts: state.feasts.map((f) => (f.id === feastId ? { ...f, ...resolve(f) } : f)),
       }
       localStorage.setItem(KEY, JSON.stringify(next))
       publish(next)
       return
     }
     return enqueue(async (seq) => {
+      const current = state.feasts.find((f) => f.id === feastId)
+      if (!current) throw new Error('家宴不存在')
+      const patch = resolve(current)
       const res = await request<{ revision: number; feast: Feast }>(
         `owner/feasts/${encodeURIComponent(feastId)}`,
         'PATCH',

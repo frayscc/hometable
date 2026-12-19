@@ -8,6 +8,9 @@ import {
   favoritePatch,
   feastPatch,
   invitation,
+  changes,
+  patchKitchen,
+  previousKitchen,
   patchFeast,
   patchRecipeFavorite,
   payload,
@@ -21,7 +24,7 @@ import {
 import { admin, options, digest, authRoutes, ownerAuthRoutes } from './auth'
 
 const encoder = new TextEncoder()
-let cachedMediaKey: { raw: string; key: CryptoKey } | null = null
+const mediaKeys = new WeakMap<D1Database, { raw: string; key: CryptoKey }>()
 
 function toHex(bytes: Uint8Array) {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
@@ -34,8 +37,9 @@ function fromHex(hex: string) {
   }
   return bytes
 }
-async function importHmacKey(secret: string) {
-  if (cachedMediaKey?.raw === secret) return cachedMediaKey.key
+async function importHmacKey(db: D1Database, secret: string) {
+  const cached = mediaKeys.get(db)
+  if (cached?.raw === secret) return cached.key
   const key = await crypto.subtle.importKey(
     'raw',
     encoder.encode(secret),
@@ -43,12 +47,13 @@ async function importHmacKey(secret: string) {
     false,
     ['sign', 'verify'],
   )
-  cachedMediaKey = { raw: secret, key }
+  mediaKeys.set(db, { raw: secret, key })
   return key
 }
 async function getMediaKey(db: D1Database, knownSecret?: string) {
-  if (knownSecret) return importHmacKey(knownSecret)
-  if (cachedMediaKey) return cachedMediaKey.key
+  if (knownSecret) return importHmacKey(db, knownSecret)
+  const cached = mediaKeys.get(db)
+  if (cached) return cached.key
   let row = await db
     .prepare('SELECT media_secret FROM kitchen WHERE id=1')
     .first<{ media_secret: string }>()
@@ -64,7 +69,7 @@ async function getMediaKey(db: D1Database, knownSecret?: string) {
       .first<{ media_secret: string }>()
   }
   if (!row?.media_secret) return null
-  return importHmacKey(row.media_secret)
+  return importHmacKey(db, row.media_secret)
 }
 async function signHmac(key: CryptoKey, message: string) {
   const sig = await crypto.subtle.sign('HMAC', key, encoder.encode(message))
@@ -100,7 +105,8 @@ app.use(
   }),
 )
 app.onError((err, c) => {
-  if (/no such table/i.test(err.message)) return c.json({ error: '请先完成 D1 数据库迁移' }, 503)
+  if (/no such (table|column)|has no column named/i.test(err.message))
+    return c.json({ error: '请先完成 D1 数据库迁移' }, 503)
   if (err instanceof SyntaxError) return c.json({ error: '数据格式错误' }, 400)
   console.error('HomeTable request failed', err.name)
   return c.json({ error: '服务暂时无法保存，请稍后重试' }, 500)
@@ -119,12 +125,35 @@ app.use('/owner/*', async (c, next) => {
 })
 ownerAuthRoutes(app)
 app.get('/owner/kitchen', async (c) => c.json(await snapshot(c.env.DB)))
+app.get('/owner/restore-point', async (c) => {
+  const store = await previousKitchen(c.env.DB)
+  return store ? c.json(store) : c.json({ error: '暂无覆盖前的备份' }, 404)
+})
+app.get('/owner/storage', async (c) => {
+  const point = await c.env.DB.prepare(
+    "SELECT created FROM restore_point WHERE kind='profile'",
+  ).first<number>('created')
+  return c.json({ point, ...(await c.env.storageStatus?.()) })
+})
+app.patch('/owner/kitchen', async (c) => {
+  const parsed = changes.safeParse(await c.req.json())
+  if (!parsed.success)
+    return c.json({ error: '请检查数据格式：' + parsed.error.issues[0].path.join('.') }, 400)
+  if (!(await patchKitchen(c.env.DB, parsed.data)))
+    return c.json({ error: '厨房已更新，请核对最新内容' }, 409)
+  return c.json({ ...parsed.data, revision: parsed.data.revision + 1 })
+})
 app.put('/owner/kitchen', async (c) => {
   const parsed = payload.safeParse(await c.req.json())
   if (!parsed.success)
     return c.json({ error: '请检查数据格式：' + parsed.error.issues[0].path.join('.') }, 400)
+  if (
+    parsed.data.overwrite &&
+    (!parsed.data.restoreOrders || parsed.data.orderRevision === undefined)
+  )
+    return c.json({ error: '备份不完整或缺少订单版本，请重新导出并检查' }, 400)
   if (!(await save(c.env.DB, parsed.data)))
-    return c.json({ error: '厨房已更新，请刷新后再保存。备份只能导入空厨房。' }, 409)
+    return c.json({ error: '厨房已更新或备份引用不完整，请核对后重试。' }, 409)
   return c.json(await snapshot(c.env.DB))
 })
 app.patch('/owner/recipes/:id/favorite', async (c) => {
@@ -145,11 +174,21 @@ app.patch('/owner/feasts/:id', async (c) => {
   if (result.status === 409) return c.json({ error: '厨房已更新，请刷新后再试' }, 409)
   return c.json({ revision: result.revision, feast: result.feast })
 })
+app.get('/owner/session', (c) => c.json({ ok: true }))
 app.get('/owner/orders', async (c) => {
+  const since = c.req.query('since')
+  const orderRevision =
+    since !== undefined
+      ? await c.env.DB.prepare('SELECT order_revision FROM kitchen WHERE id=1').first<number>(
+          'order_revision',
+        )
+      : null
+  if (orderRevision !== null && since === String(orderRevision)) return c.json({ unchanged: true })
   const { results } = await c.env.DB.prepare('SELECT data FROM orders ORDER BY updated DESC').all<{
     data: string
   }>()
-  return c.json(results.map((r) => JSON.parse(r.data)))
+  const orders = results.map((r) => JSON.parse(r.data))
+  return c.json(since === undefined ? orders : { orderRevision, orders })
 })
 app.post('/owner/photos', async (c) => {
   const bytes = await c.req.arrayBuffer()
@@ -182,18 +221,22 @@ app.post('/owner/unused-photos', async (c) => {
     }
     cursor = page.truncated ? page.cursor : undefined
   } while (cursor)
-  const data = await snapshot(c.env.DB)
-  const used = new Set(data.feasts.map((f) => f.cover))
-  for (const recipe of data.recipes)
-    for (const photo of recipe.photos) {
-      used.add(photo.url)
-      if (photo.source) used.add(photo.source)
-    }
-  if (data.avatar) used.add(data.avatar)
-  for (const item of [...data.feasts, ...data.recipes.flatMap((r) => r.photos)]) {
-    if (item.versions) {
-      used.add(item.versions.thumb)
-      used.add(item.versions.standard)
+  const previous = await previousKitchen(c.env.DB)
+  const used = new Set<string>()
+  for (const data of [await snapshot(c.env.DB), previous]) {
+    if (!data) continue
+    for (const feast of data.feasts) used.add(feast.cover)
+    for (const recipe of data.recipes)
+      for (const photo of recipe.photos) {
+        used.add(photo.url)
+        if (photo.source) used.add(photo.source)
+      }
+    if (data.avatar) used.add(data.avatar)
+    for (const item of [...data.feasts, ...data.recipes.flatMap((r) => r.photos)]) {
+      if (item.versions) {
+        used.add(item.versions.thumb)
+        used.add(item.versions.standard)
+      }
     }
   }
   const unused = keys.filter((key) => !used.has('/api/media/' + key))
@@ -209,14 +252,14 @@ app.on('GET', ['/menu', '/home'], async (c) => {
   const db = c.env.DB
   const [schema, head, rows] = await db.batch<Record<string, string | number>>([
     db.prepare(
-      "SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('passkeys','kitchen','recipes','bootstrap','ceremonies','sessions','feasts','orders','login_limits','owner_auth')",
+      "SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('passkeys','kitchen','recipes','bootstrap','ceremonies','sessions','feasts','orders','login_limits','owner_auth','recovery_codes','restore_point','session_devices')",
     ),
     db.prepare('SELECT profile, media_epoch, media_secret FROM kitchen WHERE id=1'),
     db.prepare(
       "SELECT data FROM recipes WHERE json_type(data,'$.published')='true' ORDER BY json_extract(data,'$.createdAt') DESC",
     ),
   ])
-  if (Number(schema.results[0].n) !== 10) return c.json({ error: '请先完成 D1 数据库迁移' }, 503)
+  if (Number(schema.results[0].n) !== 13) return c.json({ error: '请先完成 D1 数据库迁移' }, 503)
   const headRow = head.results[0]
   const profile = JSON.parse(String(headRow.profile)) as Pick<
     Store,
@@ -269,29 +312,25 @@ app.get('/media/:key', async (c) => {
   const sig = c.req.query('sig')
   const token = c.req.query('invite')
   const exp = c.req.query('exp')
-  if (pub !== undefined && sig !== undefined) {
-    if (!/^\d+$/.test(pub)) return c.notFound()
+  // For older public epochs, recheck this exact object. A change to a
+  // different dish should never break lazily loaded images on an open page.
+  let publicGrant = false
+  if (pub !== undefined) {
+    if (!sig || !/^\d+$/.test(pub)) return c.notFound()
     const hmacKey = await getMediaKey(c.env.DB)
     if (!hmacKey || !(await verifyHmac(hmacKey, sig, `pub:${pub}:${key}`))) return c.notFound()
-    const allowed = await c.env.DB.prepare(
-      'SELECT 1 FROM kitchen WHERE id=1 AND media_epoch=?',
-    )
+    publicGrant = !!(await c.env.DB.prepare('SELECT 1 FROM kitchen WHERE id=1 AND media_epoch=?')
       .bind(Number(pub))
-      .first()
-    if (!allowed) return c.notFound()
-  } else if (token !== undefined && exp !== undefined && sig !== undefined) {
-    if (!/^\d+$/.test(exp) || Date.now() >= Number(exp)) return c.notFound()
-    const hmacKey = await getMediaKey(c.env.DB)
-    if (!hmacKey || !(await verifyHmac(hmacKey, sig, `inv:${token}:${exp}:${key}`))) {
-      return c.notFound()
+      .first())
+  }
+  if (token !== undefined) {
+    if (exp !== undefined || sig !== undefined) {
+      if (!exp || !sig || !/^\d+$/.test(exp) || Date.now() >= Number(exp)) return c.notFound()
+      const hmacKey = await getMediaKey(c.env.DB)
+      if (!hmacKey || !(await verifyHmac(hmacKey, sig, `inv:${token}:${exp}:${key}`)))
+        return c.notFound()
     }
-    const allowed = await c.env.DB.prepare(
-      "SELECT 1 FROM feasts WHERE token=?1 AND json_extract(data,'$.status')='open' AND julianday(json_extract(data,'$.deadline'))>julianday('now')",
-    )
-      .bind(token)
-      .first()
-    if (!allowed) return c.notFound()
-  } else if (token !== undefined) {
+    // An open invitation may have had individual dishes or photos removed.
     const allowed = await c.env.DB.prepare(
       `
  SELECT 1 FROM feasts f WHERE f.token=?1
@@ -304,7 +343,7 @@ app.get('/media/:key', async (c) => {
       .bind(token, url)
       .first()
     if (!allowed) return c.notFound()
-  } else if (!(await admin(c))) {
+  } else if (!publicGrant && (pub !== undefined || !(await admin(c)))) {
     const visible = await c.env.DB.prepare(
       `SELECT 1 FROM kitchen WHERE json_extract(profile,'$.avatar')=?1
  UNION ALL SELECT 1 FROM recipes WHERE json_type(data,'$.published')='true' AND ?1 IN (json_extract(data,'$.photos[0].url'), json_extract(data,'$.photos[0].versions.thumb'), json_extract(data,'$.photos[0].versions.standard')) LIMIT 1`,
@@ -355,10 +394,30 @@ async function visitorKey(db: D1Database, token: string, cookie: string) {
     .first<{ id: string }>()
   return digest((feast?.id ?? token) + ':' + cookie)
 }
+function receipt({ nickname, recipeIds, recipeNames, note, updatedAt }: Store['orders'][number]) {
+  return { nickname, recipeIds, recipeNames, note, updatedAt }
+}
+const inviteVersion = (visitor: string, revision: number, updated?: string | null) =>
+  digest(`${visitor}:${revision}:${updated ?? ''}`)
+
 app.get('/invite/:token', async (c) => {
   const token = c.req.param('token')
   const cookie = getCookie(c, 'ht_guest') || crypto.randomUUID()
   const visitor = await visitorKey(c.env.DB, token, cookie)
+  const since = c.req.query('since')
+  if (since) {
+    // The common poll avoids loading all recipes and signing every photo again.
+    const info = await c.env.DB.prepare(
+      `SELECT k.revision, o.updated FROM kitchen k JOIN feasts f ON f.token=?
+        LEFT JOIN orders o ON o.feast_id=f.id AND o.visitor=?
+        WHERE k.id=1 AND json_extract(f.data,'$.status')='open'
+        AND julianday(json_extract(f.data,'$.deadline'))>julianday('now')`,
+    )
+      .bind(token, visitor)
+      .first<{ revision: number; updated: string | null }>()
+    if (info && since === (await inviteVersion(visitor, info.revision, info.updated)))
+      return c.json({ unchanged: true })
+  }
   const { head, feast: f, items, mine } = await invitation(c.env.DB, token, visitor)
   const empty = {
     version: 1,
@@ -433,12 +492,14 @@ app.get('/invite/:token', async (c) => {
           recipeIds: mine.recipeIds,
           note: mine.note,
           submitted: true,
+          receipt: receipt(mine),
         },
       }
     : {}
   return c.json({
     ...empty,
     host: head.profile.host,
+    inviteVersion: await inviteVersion(visitor, head.revision, mine?.updatedAt),
     recipes,
     guests,
     categories,
@@ -452,9 +513,14 @@ app.post('/invite/:token/orders', async (c) => {
   const cookie = getCookie(c, 'ht_guest')
   const parsed = selection.safeParse(await c.req.json())
   if (!cookie || !parsed.success) return c.json({ error: '请重新打开邀请，并检查昵称和选菜' }, 400)
-  if (!(await submit(c.env.DB, token, await visitorKey(c.env.DB, token, cookie), parsed.data)))
-    return c.json({ error: '邀请已失效、菜品有变或不允许修改，请重新打开邀请确认。' }, 409)
-  return c.json({ ok: true })
+  const saved = await submit(
+    c.env.DB,
+    token,
+    await visitorKey(c.env.DB, token, cookie),
+    parsed.data,
+  )
+  if (!saved) return c.json({ error: '邀请、菜单或点单已变动，请核对最新内容后再提交。' }, 409)
+  return c.json({ ok: true, receipt: receipt(saved) })
 })
 app.notFound((c) => c.json({ error: '资源不存在' }, 404))
 export default app

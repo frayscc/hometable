@@ -1,16 +1,24 @@
-import { useState } from 'react'
+import { feastPhoto } from '../data/feastPhoto'
+import { ApiError } from '../data/api'
+import { DraftConflict } from '../components/DraftConflict'
+import { useEditorDraft } from '../data/editorDrafts'
+import { EditConflict, mergeEdits } from '../data/mergeEdits'
+import { useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams } from 'react-router-dom'
 import { ArrowLeft, Search, Check, ImagePlus } from 'lucide-react'
 import { useStore, repository, uid, localDateTime } from '../data/repository'
 import type { Feast } from '../types'
-import { PageTitle, FoodImage, Empty } from '../components/ui'
+import { PageTitle, FoodImage, Empty, Modal } from '../components/ui'
 import { useToast } from '../components/toast-context'
 import { localPhoto } from '../data/images'
 export default function FeastEditor() {
   const { id } = useParams()
   const { recipes, categories, feasts } = useStore()
   const existing = feasts.find((f) => f.id === id)
+  const [baseline, setBaseline] = useState(() => existing)
+  const [conflict, setConflict] = useState('')
+  const [leave, setLeave] = useState(false)
   const [d, setD] = useState<Feast>(() =>
     existing
       ? {
@@ -24,8 +32,7 @@ export default function FeastEditor() {
           welcome: '想吃什么，尽管点。\n剩下的交给我。',
           date: '',
           deadline: localDateTime(Date.now() + 3 * 86400000),
-          cover: recipes[0]?.photos[0]?.url || '',
-          versions: recipes[0]?.photos[0]?.versions,
+          cover: '',
           recipeIds: [],
           max: 5,
           allowEdit: true,
@@ -34,6 +41,13 @@ export default function FeastEditor() {
           finalMenu: {},
         },
   )
+  const [original] = useState(d)
+  const dirty = d !== original
+  const snapshot = useMemo(() => ({ baseline, d }), [baseline, d])
+  const { ready, discard } = useEditorDraft('feast/' + (id || 'new'), dirty, snapshot, (saved) => {
+    setBaseline(saved.baseline)
+    setD(saved.d)
+  })
   const [cat, setCat] = useState('全部')
   const [q, setQ] = useState('')
   const [only, setOnly] = useState(false)
@@ -41,11 +55,13 @@ export default function FeastEditor() {
   const [busy, setBusy] = useState(false)
   const nav = useNavigate()
   const toast = useToast()
+  const { src: cover, versions } = feastPhoto(d, recipes)
   function field<K extends keyof Feast>(k: K, v: Feast[K]) {
     setD((prev) => ({ ...prev, [k]: v }))
   }
   async function save(e: FormEvent) {
     e.preventDefault()
+    if (busy) return
     if (!d.name.trim()) {
       setError('给这场相聚起个名字吧。')
       return
@@ -56,37 +72,64 @@ export default function FeastEditor() {
       setError('请选择未来的点菜截止时间。')
       return
     }
+    if (d.recipeIds.some((id) => !recipes.some((r) => r.id === id))) {
+      setD((prev) => ({
+        ...prev,
+        recipeIds: prev.recipeIds.filter((id) => recipes.some((r) => r.id === id)),
+      }))
+      setError('部分菜谱已删除，请确认当前菜品后再保存。')
+      return
+    }
     if (!d.recipeIds.length) {
       setError('至少选一道想做给朋友吃的菜。')
       return
     }
     setBusy(true)
     try {
-      const nextStatus =
-        existing && existing.status === 'ended' && new Date(d.deadline).getTime() > Date.now()
-          ? 'open'
-          : d.status
       await repository.update((s) => {
         const index = s.feasts.findIndex((f) => f.id === id)
-        if (index >= 0) s.feasts[index] = { ...d, name: d.name.trim(), status: nextStatus }
-        else s.feasts.unshift({ ...d, name: d.name.trim(), status: nextStatus })
+        const value = { ...d, name: d.name.trim() }
+        if (id && index < 0) throw new EditConflict('这场家宴已被删除。')
+        if (index >= 0) {
+          const current = s.feasts[index]
+          const next = mergeEdits(baseline, value, current)
+          if (
+            current.status === 'ended' &&
+            deadlineChanged &&
+            Date.parse(next.deadline) > Math.max(Date.now(), Date.parse(current.deadline))
+          )
+            next.status = 'open'
+          s.feasts[index] = next
+        } else {
+          if (s.feasts.some((f) => f.id === value.id)) throw new EditConflict('这场家宴已保存。')
+          s.feasts.unshift(value)
+        }
       })
+      await discard()
       toast(existing ? '家宴已更新' : '邀请函准备好了。')
       nav(`/feasts/${d.id}?share=1`)
     } catch (e) {
-      setError(e instanceof Error ? e.message : '保存失败，请重试')
+      // KitchenGate handles expired access and unmounting flushes the draft.
+      if (e instanceof ApiError && e.status === 401) return
+      if (e instanceof EditConflict) setConflict(e.message)
+      else setError(e instanceof Error ? e.message : '保存失败，请重试')
     } finally {
       setBusy(false)
     }
   }
   const query = q.trim().toLowerCase()
-  if (id && !existing) return <Empty text="找不到这场家宴" />
+  if (!ready) return <p role="status">正在打开…</p>
+  if (id && !existing && !dirty) return <Empty text="找不到这场家宴" />
   return (
     <form onSubmit={save}>
-      <Link to="/feasts" className="text-link">
+      <button
+        type="button"
+        className="text-link"
+        onClick={() => (dirty ? setLeave(true) : nav('/feasts'))}
+      >
         <ArrowLeft size={16} />
         回到家宴
-      </Link>
+      </button>
       <PageTitle
         title={existing ? '修改这次相聚' : '留一个晚上，一起吃饭'}
         description="一张邀请函，几道拿手菜，就很好。"
@@ -181,16 +224,17 @@ export default function FeastEditor() {
           </div>
         </div>
         <div className="feast-cover-field">
-          <FoodImage versions={d.versions} src={d.cover} alt="家宴封面" />
+          <FoodImage versions={versions} src={cover} alt="家宴封面" />
           <label className="btn">
             <ImagePlus size={16} />
             更换家宴封面
             <input
-              hidden
+              disabled={busy}
               type="file"
               accept="image/*"
               onChange={async (e) => {
                 const f = e.target.files?.[0]
+                e.target.value = ''
                 if (f) {
                   setBusy(true)
                   try {
@@ -205,7 +249,18 @@ export default function FeastEditor() {
               }}
             />
           </label>
-          <small>或直接使用第一道菜的照片</small>
+          {d.cover ? (
+            <button
+              type="button"
+              className="btn"
+              disabled={busy}
+              onClick={() => setD((prev) => ({ ...prev, cover: '', versions: undefined }))}
+            >
+              改用第一道菜
+            </button>
+          ) : (
+            <small>默认使用第一道已选菜的照片</small>
+          )}
         </div>
       </div>
       <div className="section-heading">
@@ -249,6 +304,7 @@ export default function FeastEditor() {
             <button
               type="button"
               key={r.id}
+              aria-pressed={d.recipeIds.includes(r.id)}
               className={d.recipeIds.includes(r.id) ? 'selected' : ''}
               onClick={() =>
                 setD((prev) => ({
@@ -281,6 +337,36 @@ export default function FeastEditor() {
           {existing ? '保存修改' : '创建家宴，生成邀请'}
         </button>
       </div>
+      {(conflict || (id && !existing && dirty)) && (
+        <DraftConflict
+          message={conflict || '这场家宴已被删除。'}
+          draft={d}
+          discard={discard}
+          close={() => {
+            setConflict('')
+            if (!existing && id) nav('/feasts')
+          }}
+        />
+      )}
+      {leave && (
+        <Modal title="家宴还没有保存" onClose={() => setLeave(false)}>
+          <div className="modal-actions">
+            <button type="button" className="btn" onClick={() => setLeave(false)}>
+              继续编辑
+            </button>
+            <button
+              type="button"
+              className="btn danger"
+              onClick={async () => {
+                await discard()
+                nav('/feasts')
+              }}
+            >
+              放弃编辑
+            </button>
+          </div>
+        </Modal>
+      )}
     </form>
   )
 }

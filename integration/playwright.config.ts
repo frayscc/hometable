@@ -1,9 +1,14 @@
 import { defineConfig } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
+import { rmSync } from 'node:fs'
+import { resolve } from 'node:path'
 const baseURL = 'http://localhost:8791'
 const dir = '.wrangler/test-' + randomUUID()
+const temp = resolve(dir)
+process.once('exit', () => rmSync(temp, { recursive: true, force: true }))
 export default defineConfig({
   testDir: '.',
+  testMatch: '*.spec.ts',
   workers: 1,
   timeout: 60000,
   reporter: 'list',

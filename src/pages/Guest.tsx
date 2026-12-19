@@ -1,3 +1,4 @@
+import { feastPhoto } from '../data/feastPhoto'
 import { connected, request } from '../data/api'
 import { useState, useEffect } from 'react'
 import { Link, useParams, useLocation, useNavigate } from 'react-router-dom'
@@ -20,9 +21,9 @@ import {
   uid,
   formatDate,
   refreshInvite,
-  clearGuestDraft,
+  acceptReceipt,
 } from '../data/repository'
-import type { GuestState, Recipe } from '../types'
+import type { GuestState, Receipt, Recipe } from '../types'
 import { FoodImage, Modal, Empty } from '../components/ui'
 import { useToast } from '../components/toast-context'
 import { Brand, DevDock } from '../components/Layout'
@@ -39,14 +40,28 @@ export default function Guest() {
   const [cat, setCat] = useState('全部')
   const [detail, setDetail] = useState<Recipe>()
   const [rename, setRename] = useState(false)
-  const [clock, setClock] = useState(() => Date.now())
+  const [, setClock] = useState(() => Date.now())
   const [submitting, setSubmitting] = useState(false)
   const [previewOnly, setPreviewOnly] = useState(false)
+  const deadline = feast?.deadline
   useEffect(() => {
-    const t = setInterval(() => setClock(Date.now()), 1000)
-    return () => clearInterval(t)
-  }, [])
-  void clock
+    if (!deadline) return
+    let timer: number | undefined
+    function checkDeadline() {
+      window.clearTimeout(timer)
+      if (document.hidden) return
+      const remaining = Date.parse(deadline!) - Date.now()
+      if (remaining > 0)
+        timer = window.setTimeout(checkDeadline, Math.min(remaining, 2_147_483_647))
+      else setClock(Date.now())
+    }
+    checkDeadline()
+    document.addEventListener('visibilitychange', checkDeadline)
+    return () => {
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', checkDeadline)
+    }
+  }, [deadline])
   const g = feast ? store.guests[feast.id] : undefined
   const isWelcome = location.pathname === `/invite/${token}`
   const isConfirm = location.pathname.endsWith('/confirm')
@@ -124,21 +139,20 @@ export default function Guest() {
         setError('主人已收好菜单，这次不支持修改。')
         return
       }
-      if (!selectedRecipes.length) {
-        setError('请至少保留一道菜再修改昵称。')
+      if (!g.receipt) {
+        setError('请重新打开邀请确认点菜单。')
         return
       }
       if (submitting) return
       setSubmitting(true)
       setError('')
       try {
-        await request('invite/' + encodeURIComponent(feast!.token) + '/orders', 'POST', {
-          nickname: name,
-          recipeIds: selectedRecipes.map((r) => r.id),
-          note: g.note || '',
-        })
-        updateGuest({ nickname: name })
-        clearGuestDraft(feast!.token)
+        const { receipt } = await request<{ receipt: Receipt }>(
+          'invite/' + encodeURIComponent(feast!.token) + '/orders',
+          'POST',
+          { rename: true, nickname: name, expectedUpdatedAt: g.receipt.updatedAt },
+        )
+        if (!acceptReceipt(feast!.token, receipt, true)) return
         setRename(false)
         toast('昵称已更新')
       } catch (e) {
@@ -160,11 +174,13 @@ export default function Guest() {
             (o) => o.feastId === feast!.id && o.visitorId === current.visitorId,
           )
           if (o) o.nickname = name
+          const receipt = s.guests[feast!.id].receipt
+          if (receipt) receipt.nickname = name
         })
     } else nav(`/invite/${token}/${g?.submitted ? 'success' : 'menu'}`)
   }
-  const selected = g?.recipeIds || []
   const available = store.recipes.filter((r) => feast.recipeIds.includes(r.id))
+  const selected = (g?.recipeIds ?? []).filter((id) => feast.recipeIds.includes(id))
   const selectedRecipes = available.filter((r) => selected.includes(r.id))
   const query = q.trim().toLowerCase()
   const filteredDishes = available.filter(
@@ -174,6 +190,7 @@ export default function Guest() {
   )
   const locked = Boolean(g?.submitted && !feast.allowEdit)
   function toggle(id: string) {
+    if (submitting || !feast!.recipeIds.includes(id)) return
     if (locked) {
       toast('这次点菜单已收好，如需修改请联系主人。')
       return
@@ -210,13 +227,17 @@ export default function Guest() {
     setSubmitting(true)
     try {
       if (connected) {
-        await request('invite/' + encodeURIComponent(f!.token) + '/orders', 'POST', {
-          nickname: current.nickname,
-          recipeIds: selectedRecipes.map((r) => r.id),
-          note: current.note,
-        })
-        updateGuest({ submitted: true })
-        clearGuestDraft(f!.token)
+        const { receipt } = await request<{ receipt: Receipt }>(
+          'invite/' + encodeURIComponent(f!.token) + '/orders',
+          'POST',
+          {
+            nickname: current.nickname,
+            recipeIds: selectedRecipes.map((r) => r.id),
+            note: current.note,
+            expectedUpdatedAt: current.receipt?.updatedAt ?? null,
+          },
+        )
+        if (!acceptReceipt(f!.token, receipt)) return
         nav(`/invite/${token}/success`)
         return
       }
@@ -229,12 +250,14 @@ export default function Guest() {
           visitorId: guest.visitorId,
           nickname: guest.nickname,
           recipeIds: selectedRecipes.map((r) => r.id),
+          recipeNames: Object.fromEntries(selectedRecipes.map((r) => [r.id, r.name])),
           note: guest.note,
           updatedAt: new Date().toISOString(),
         }
         if (old) s.orders[s.orders.indexOf(old)] = order
         else s.orders.push(order)
         guest.submitted = true
+        guest.receipt = structuredClone(order)
       })
       nav(`/invite/${token}/success`)
     } catch (e) {
@@ -248,7 +271,7 @@ export default function Guest() {
     return shell(
       <main className="invitation">
         <div className="invitation-image">
-          <FoodImage priority large versions={feast.versions} src={feast.cover} alt={feast.name} />
+          <FoodImage priority large {...feastPhoto(feast, store.recipes)} alt={feast.name} />
         </div>
         <div className="invitation-copy">
           <h1>{feast.name}</h1>
@@ -262,7 +285,7 @@ export default function Guest() {
             怎么称呼你？
             <input
               aria-label="你的昵称"
-              value={nickname}
+              value={connected && g?.submitted ? g.nickname : nickname}
               maxLength={20}
               onChange={(e) => setNickname(e.target.value)}
               placeholder="输入你想让我看到的昵称"
@@ -285,7 +308,9 @@ export default function Guest() {
       </main>,
     )
   if (isSuccess && (g?.submitted || demo)) {
-    const shown = demo ? available.slice(0, 3) : selectedRecipes
+    const receipt = g?.receipt
+    const shown = demo ? available.slice(0, 3).map((r) => r.id) : (receipt?.recipeIds ?? selected)
+    const note = receipt?.note ?? g?.note
     return shell(
       <main className="guest-success">
         <span className="success-mark">
@@ -302,11 +327,15 @@ export default function Guest() {
           <span className="eyebrow">{feast.name}</span>
           <h3>{formatDate(feast.date, true)}</h3>
           <div>
-            {shown.map((r) => (
-              <span key={r.id}>{r.name}</span>
+            {shown.map((id) => (
+              <span key={id}>
+                {receipt?.recipeNames?.[id] ??
+                  available.find((r) => r.id === id)?.name ??
+                  '已移除的菜谱'}
+              </span>
             ))}
           </div>
-          {g?.note && <p>小叮嘱：{g.note}</p>}
+          {note && <p>小叮嘱：{note}</p>}
         </div>
         <div className="success-actions">
           {feast.allowEdit && (
@@ -336,7 +365,7 @@ export default function Guest() {
           {g?.nickname}
           <button
             aria-label="修改昵称"
-            disabled={connected && locked}
+            disabled={submitting || (connected && locked)}
             onClick={() => {
               setNickname(g?.nickname || '')
               setError('')
@@ -375,7 +404,7 @@ export default function Guest() {
               maxLength={500}
               placeholder="不吃辣、不吃香菜，或是食材过敏…都可以告诉我。"
               value={g?.note || ''}
-              disabled={locked}
+              disabled={locked || submitting}
               onChange={(e) => updateGuest({ note: e.target.value })}
             />
           </label>

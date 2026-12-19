@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { Brand } from '../components/Layout'
 import { FoodImage, Modal } from '../components/ui'
 import { connected, request } from '../data/api'
@@ -11,11 +11,12 @@ export default function MenuPage({ initial }: { initial?: Menu }) {
   const [failed, setFailed] = useState(false)
   const [selected, select] = useState('')
   const [filter, filterBy] = useState('')
+  const refreshImages = useRef<() => void>(() => {})
   useEffect(() => {
     if (!connected) return
     let active = true,
       pending = false
-    const refresh = () => {
+    const refresh = (background = false) => {
       if (!document.hidden && !pending) {
         pending = true
         void request<Menu>('menu')
@@ -26,18 +27,28 @@ export default function MenuPage({ initial }: { initial?: Menu }) {
             }
           })
           .catch(() => {
-            if (active) setFailed(true)
+            if (active && !background) setFailed(true)
           })
           .finally(() => {
             pending = false
           })
       }
     }
+    // Recheck the menu after an image becomes unavailable. Coalesce
+    // simultaneous failures and retain the menu if the refresh is offline.
+    let retryAfter = 0
+    refreshImages.current = () => {
+      if (pending || Date.now() < retryAfter) return
+      retryAfter = Date.now() + 15000
+      refresh(true)
+    }
+    const onVisibility = () => refresh()
     if (!initial) refresh()
-    document.addEventListener('visibilitychange', refresh)
+    document.addEventListener('visibilitychange', onVisibility)
     return () => {
       active = false
-      document.removeEventListener('visibilitychange', refresh)
+      refreshImages.current = () => {}
+      document.removeEventListener('visibilitychange', onVisibility)
     }
   }, [initial])
   const menu = connected ? remote : publicMenu(store, store.recipes)
@@ -54,7 +65,7 @@ export default function MenuPage({ initial }: { initial?: Menu }) {
             {connected ? '主人入口' : '回到厨房'}
           </a>
         </header>
-        {failed ? (
+        {failed && !menu ? (
           <button className="btn" onClick={() => location.reload()}>
             重新加载菜单
           </button>
@@ -63,7 +74,9 @@ export default function MenuPage({ initial }: { initial?: Menu }) {
         ) : (
           <>
             <section className="menu-title">
-              {menu.avatar && <img src={menu.avatar} alt="主人头像" />}
+              {menu.avatar && (
+                <img src={menu.avatar} alt="主人头像" onError={() => refreshImages.current()} />
+              )}
               <div>
                 <p>{menu.host}</p>
                 <h1>{menu.kitchenName || '家常菜单'}</h1>
@@ -87,6 +100,7 @@ export default function MenuPage({ initial }: { initial?: Menu }) {
                     <div className="recipe-image">
                       <FoodImage
                         priority={i === 0}
+                        onUnavailable={() => refreshImages.current()}
                         versions={d.versions}
                         src={d.cover}
                         position={d.position}
@@ -104,6 +118,7 @@ export default function MenuPage({ initial }: { initial?: Menu }) {
                   <FoodImage
                     large
                     priority
+                    onUnavailable={() => refreshImages.current()}
                     versions={detail.versions}
                     src={detail.cover}
                     alt={detail.name}

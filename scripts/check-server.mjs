@@ -1,5 +1,6 @@
 import { spawn, execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
+import { gunzipSync } from 'node:zlib'
 import { request } from 'node:http'
 import { mkdtempSync, rmSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -17,6 +18,7 @@ const env = {
   ADMIN_PASSWORD: initialPassword,
   APP_ORIGIN: origin,
   TRUST_PROXY: '1',
+  BACKUP_INTERVAL_HOURS: '0',
   LOCAL_DEV: '0',
   DATA_DIR: dir,
   PORT: '8795',
@@ -49,7 +51,10 @@ function call(path, body, headers = {}) {
           resolve({
             status: res.statusCode,
             headers: res.headers,
-            text: Buffer.concat(chunks).toString(),
+            text: (res.headers['content-encoding'] === 'gzip'
+              ? gunzipSync(Buffer.concat(chunks))
+              : Buffer.concat(chunks)
+            ).toString(),
           }),
         )
       },
@@ -96,10 +101,13 @@ try {
   assert.match(page.text, /id="root"/)
   assert.match(page.headers['content-security-policy'], /frame-ancestors 'none'/)
   assert.equal(page.headers['x-frame-options'], 'DENY')
-  assert.match(
-    (await call(page.text.match(/src="(\/assets\/[^"]+\.js)"/)[1])).headers['cache-control'],
-    /immutable/,
-  )
+  const js = page.text.match(/src="(\/assets\/[^"]+\.js)"/)[1]
+  const identity = await call(js)
+  assert.match(identity.headers['cache-control'], /immutable/)
+  const gzip = await call(js, null, { 'accept-encoding': 'gzip' })
+  assert.equal(gzip.headers['content-encoding'], 'gzip')
+  assert.match(gzip.headers.vary, /accept-encoding/i)
+  assert.equal(gzip.text, identity.text)
   for (const path of ['/assets/missing.js', '/api/missing', '/demo/a.jpeg', '/_headers'])
     assert.equal((await call(path)).status, 404)
   const setup = { initialPassword, newPassword: 'test-kitchen-password' }
@@ -123,6 +131,9 @@ try {
     (await call('/api/owner/photos', Buffer.from([255, 216, 255, 0]), auth)).text,
   ).url
   assert.equal((await call(photo, null, auth)).status, 200)
+  const storage = JSON.parse((await call('/api/owner/storage', null, auth)).text)
+  assert.equal(storage.photoBytes, 4)
+  assert.ok(storage.freeBytes > 0)
   const cleanup = async () =>
     JSON.parse((await call('/api/owner/unused-photos', { remove: true }, auth)).text).count
   assert.equal(await cleanup(), 0)
